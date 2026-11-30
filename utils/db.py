@@ -127,3 +127,11 @@ def fetch_dataframe(
             connection,
             params=params or {},
         )
+
+@st.cache_data(ttl=300, show_spinner=False)
+def fetch_cached_dataframe(
+    query: str,
+    params: dict | None = None,
+) -> pd.DataFrame:
+    """Versi ber-cache (5 menit) dari fetch_dataframe untuk filter dashboard."""
+    return fetch_dataframe(query, params=params)
