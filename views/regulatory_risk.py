@@ -325,26 +325,10 @@ def _apply_dark_plotly_style(fig, title: str = "") -> None:
 # ============================================================================
 # DATA LOADER
 # ============================================================================
-def _load_regulatory_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, bool]:
-    df_views = fetch_cached_dataframe(VIEW_CHECK_SQL)
-    existing_views = set(df_views["table_name"].tolist()) if not df_views.empty else set()
-
-    has_ojk_p = "silver_ojk_pengumuman" in existing_views
-    has_ojk_r = "silver_ojk_rancangan_regulasi" in existing_views
-    has_ca = (
-        "silver_idx_corporate_actions" in existing_views
-        and "silver_idx_financials_idr" in existing_views
-    )
-
-    df_ojk_p = fetch_cached_dataframe(
-        OJK_PENGUMUMAN_SILVER_SQL if has_ojk_p else OJK_PENGUMUMAN_FALLBACK_SQL
-    ).copy()
-    df_ojk_r = fetch_cached_dataframe(
-        OJK_REGULASI_SILVER_SQL if has_ojk_r else OJK_REGULASI_FALLBACK_SQL
-    ).copy()
-    df_ca = fetch_cached_dataframe(
-        CORP_ACTION_SILVER_SQL if has_ca else CORP_ACTION_FALLBACK_SQL
-    ).copy()
+def _load_regulatory_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    df_ojk_p = fetch_cached_dataframe(OJK_PENGUMUMAN_SILVER_SQL).copy()
+    df_ojk_r = fetch_cached_dataframe(OJK_REGULASI_SILVER_SQL).copy()
+    df_ca = fetch_cached_dataframe(CORP_ACTION_SILVER_SQL).copy()
 
     if not df_ojk_p.empty:
         df_ojk_p["tanggal_rilis"] = pd.to_datetime(df_ojk_p["tanggal_rilis"], errors="coerce")
@@ -361,8 +345,7 @@ def _load_regulatory_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, b
             df_ca[col] = pd.to_numeric(df_ca[col], errors="coerce")
         df_ca["terhubung_lk"] = df_ca["nama_perusahaan"].notna()
 
-    using_fallback = not (has_ojk_p and has_ojk_r and has_ca)
-    return df_ojk_p, df_ojk_r, df_ca, using_fallback
+    return df_ojk_p, df_ojk_r, df_ca
 
 
 # ============================================================================
@@ -415,16 +398,10 @@ def render() -> None:
     )
 
     try:
-        df_ojk_p, df_ojk_r, df_ca, using_fallback = _load_regulatory_data()
+        df_ojk_p, df_ojk_r, df_ca = _load_regulatory_data()
     except Exception as exc:
         st.error(f"Gagal memuat data OJK / aksi bursa dari database: {exc}")
         return
-
-    if using_fallback:
-        st.caption(
-            "ℹ️ *Mode Preview Pra-Migrasi: Silver View belum terpasang di Neon DB; data sementara "
-            "ditarik langsung memakai logika Silver CTE yang identik dengan `silver_views_alfin.sql`.*"
-        )
 
     if df_ojk_p.empty and df_ojk_r.empty and df_ca.empty:
         st.warning("Data OJK dan aksi perusahaan di bursa belum tersedia di database.")
@@ -652,7 +629,7 @@ def render() -> None:
             st.subheader(f"📜 {len(df_r_filt)} Rancangan Aturan OJK")
         with hdr_r:
             ai_reg_clicked = st.button(
-                "✨ AI Ringkasan Dampak Regulasi",
+                "✨ AI Ringkasan Regulasi",
                 type="primary",
                 use_container_width=True,
                 help="Merangkum rancangan aturan OJK, peringatan risiko, dan aksi bursa secara dinamis sesuai 4 filter yang sedang aktif di atas.",

@@ -149,12 +149,9 @@ def _silver_view_exists(view_name: str) -> bool:
     return not df_check.empty
 
 
-def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame, bool]:
-    bi_ready = _silver_view_exists("silver_bi_seki_kredit")
-    idx_ready = _silver_view_exists("silver_idx_financials_idr")
-
-    df_bi = fetch_cached_dataframe(BI_SILVER_SQL if bi_ready else BI_FALLBACK_SQL).copy()
-    df_idx = fetch_cached_dataframe(IDX_SILVER_SQL if idx_ready else IDX_FALLBACK_SQL).copy()
+def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame]:
+    df_bi = fetch_cached_dataframe(BI_SILVER_SQL).copy()
+    df_idx = fetch_cached_dataframe(IDX_SILVER_SQL).copy()
 
     if not df_bi.empty:
         df_bi["periode_date"] = pd.to_datetime(df_bi["periode_date"])
@@ -164,7 +161,6 @@ def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame, bool]:
 
     if not df_idx.empty:
         df_idx["tanggal_laporan"] = pd.to_datetime(df_idx["tanggal_laporan"])
-        # Ambil 1 laporan terbaru per kode_emiten agar seluruh ~595 perusahaan tampil serentak
         df_idx = (
             df_idx.sort_values("tanggal_laporan", ascending=False)
             .drop_duplicates(subset=["kode_emiten"], keep="first")
@@ -188,8 +184,7 @@ def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame, bool]:
             lambda m: "USD → IDR" if "USD" in str(m).upper() else "IDR"
         )
 
-    using_fallback = not (bi_ready and idx_ready)
-    return df_bi, df_idx, using_fallback
+    return df_bi, df_idx
 
 
 def _apply_dark_plotly_style(fig, title: str = "") -> None:
@@ -250,16 +245,10 @@ def render() -> None:
     )
 
     try:
-        df_bi, df_idx, using_fallback = _load_bi_and_idx()
+        df_bi, df_idx = _load_bi_and_idx()
     except Exception as exc:
         st.error(f"Gagal memuat data kredit BI / perusahaan IDX dari database: {exc}")
         return
-
-    if using_fallback:
-        st.caption(
-            "ℹ️ *Mode Preview Pra-Migrasi: Silver View belum terpasang di Neon DB; data sementara "
-            "ditarik langsung memakai logika Silver CTE yang identik.*"
-        )
 
     if df_bi.empty and df_idx.empty:
         st.warning("Data kredit BI dan laporan keuangan perusahaan IDX belum tersedia di database.")
@@ -406,8 +395,8 @@ def render() -> None:
         help="Sektor usaha skala besar (klasifikasi KBLI Bank Indonesia) dengan lonjakan penyaluran kredit tahunan (YoY) tertinggi.",
     )
     k3.metric(
-        "Uang Tunai Naik >10%",
-        f"{emiten_cash_up:,} / {total_emiten:,} Perusahaan",
+        "Perusahaan Kas Naik >10%",
+        f"{emiten_cash_up:,} / {total_emiten:,}",
         delta=f"{emiten_sehat:,} Kondisi Sehat ({format_id_number(sehat_pct, 0)}%)",
         delta_color="off",
         help="Perusahaan terbuka (IDX) dengan kenaikan kas >10% dibanding laporan sebelumnya — indikasi kuat kesiapan anggaran ekspansi.",
