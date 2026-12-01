@@ -134,6 +134,12 @@ MIN_KREDIT_OPTIONS = {
     "Semua (Tanpa Batas)": 0.0,
 }
 
+HEALTH_BADGE_MAP = {
+    "Sehat": "🟢 Sehat",
+    "High Leverage (DER > 2)": "🟡 Utang Tinggi",
+    "Defisiensi Modal (High Risk)": "🔴 Modal Minus",
+}
+
 
 # ============================================================================
 # DATA LOADER & UI HELPERS
@@ -158,7 +164,7 @@ def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame, bool]:
 
     if not df_idx.empty:
         df_idx["tanggal_laporan"] = pd.to_datetime(df_idx["tanggal_laporan"])
-        # Ambil 1 laporan terbaru per kode_emiten agar seluruh ~595 emiten tampil serentak
+        # Ambil 1 laporan terbaru per kode_emiten agar seluruh ~595 perusahaan tampil serentak
         df_idx = (
             df_idx.sort_values("tanggal_laporan", ascending=False)
             .drop_duplicates(subset=["kode_emiten"], keep="first")
@@ -196,36 +202,57 @@ def _apply_dark_plotly_style(fig, title: str = "") -> None:
     )
 
 
-@st.dialog("✨ AI Sales Brief — Kredit BI & Emiten IDX", width="large")
+@st.dialog("✨ AI Sales Brief — Kredit Perbankan & Perusahaan IDX", width="large")
 def _popup_ai_sales_brief(cache_key: str, prompt: str) -> None:
-    if cache_key in st.session_state:
-        st.markdown(st.session_state[cache_key])
-        st.caption("✅ Menampilkan hasil cache sesi ini (hemat kuota token Gemini).")
-        return
+    from_cache = cache_key in st.session_state
 
-    with st.spinner("Menyusun AI Sales Brief dari angka agregasi BI SEKI & IDX..."):
-        try:
-            brief_text = generate_ai_summary(prompt)
-            st.session_state[cache_key] = brief_text
-            st.markdown(brief_text)
-        except Exception as exc:
-            st.error(f"Gagal menghasilkan AI Sales Brief: {exc}")
+    if not from_cache:
+        with st.spinner("Menyusun AI Sales Brief dari data kredit perbankan & keuangan perusahaan..."):
+            try:
+                raw_text = generate_ai_summary(prompt)
+                st.session_state[cache_key] = (
+                    raw_text.replace("<br>", "; ").replace("<br/>", "; ").replace("<br />", "; ")
+                )
+            except Exception as exc:
+                st.error(f"Gagal menghasilkan AI Sales Brief: {exc}")
+                return
+
+    brief_text = st.session_state[cache_key]
+    st.markdown(brief_text)
+
+    st.divider()
+    c_info, c_dl = st.columns([2.2, 1.0], vertical_alignment="center")
+    with c_info:
+        if from_cache:
+            st.caption("✅ Menampilkan hasil tersimpan pada sesi ini (hemat kuota token AI).")
+        else:
+            st.caption("✨ Ringkasan baru dihasilkan dari data filter yang sedang aktif.")
+    with c_dl:
+        st.download_button(
+            "📥 Unduh Brief (.md)",
+            data=brief_text,
+            file_name="ai_sales_brief_kredit_bi_idx.md",
+            mime="text/markdown",
+            use_container_width=True,
+            key=f"dl_{cache_key}",
+        )
 
 
 # ============================================================================
 # MAIN RENDER FUNCTION
 # ============================================================================
 def render() -> None:
-    st.subheader("Kredit Sektoral BI SEKI & Kesehatan Keuangan Emiten IDX")
+    st.subheader("Kredit Perbankan (BI) & Kesehatan Keuangan Perusahaan (IDX)")
     st.caption(
-        "Pemetaan momentum penyaluran kredit perbankan (BI SEKI) dan penyaringan prospek emiten "
-        "berbasis likuiditas kas & rasio leverage (IDX, laporan terbaru per emiten, konversi USD → IDR)."
+        "Pantau sektor usaha yang sedang banyak menerima pinjaman bank untuk ekspansi, "
+        "sekaligus saring perusahaan terbuka dengan cadangan uang tunai kuat dan utang terkendali "
+        "(seluruh laporan mata uang USD otomatis disetarakan ke Rupiah)."
     )
 
     try:
         df_bi, df_idx, using_fallback = _load_bi_and_idx()
     except Exception as exc:
-        st.error(f"Gagal memuat data BI SEKI / IDX dari Neon DB: {exc}")
+        st.error(f"Gagal memuat data kredit BI / perusahaan IDX dari database: {exc}")
         return
 
     if using_fallback:
@@ -235,7 +262,7 @@ def render() -> None:
         )
 
     if df_bi.empty and df_idx.empty:
-        st.warning("Data BI SEKI dan IDX belum tersedia di database.")
+        st.warning("Data kredit BI dan laporan keuangan perusahaan IDX belum tersedia di database.")
         return
 
     # ------------------------------------------------------------------------
@@ -248,6 +275,7 @@ def render() -> None:
             "Segmen Kredit (BI)",
             ["Lapangan Usaha (B2B)", "Konsumsi Rumah Tangga", "Semua Segmen"],
             index=0,
+            help="Lapangan Usaha (B2B) = pinjaman untuk modal kerja & ekspansi bisnis. Konsumsi = pinjaman perorangan seperti KPR/kartu kredit.",
             key="bi_idx_segmen",
         )
 
@@ -255,26 +283,28 @@ def render() -> None:
     with f_col2:
         selected_bank = st.selectbox(
             "Kelompok Bank (BI)",
-            ["Semua (1–5)"] + bank_list,
+            ["Semua Bank (1–5)"] + bank_list,
             index=0,
+            help="Filter berdasarkan kelompok bank penyalur kredit pada statistik Bank Indonesia (SEKI).",
             key="bi_idx_bank",
         )
 
     sektor_list = sorted(df_idx["sektor_nama"].dropna().unique().tolist()) if not df_idx.empty else []
     with f_col3:
         selected_sektor = st.selectbox(
-            "Sektor IDX",
+            "Sektor Usaha (IDX)",
             ["Semua"] + sektor_list,
             index=0,
+            help="Filter daftar perusahaan terbuka di Bursa Efek Indonesia (IDX) berdasarkan sektor usahanya.",
             key="bi_idx_sektor",
         )
 
     with f_col4:
         selected_min_label = st.selectbox(
-            "Min. Kredit KBLI",
+            "Min. Nilai Kredit Sektor",
             list(MIN_KREDIT_OPTIONS.keys()),
             index=0,
-            help="Kontrol small-base effect agar persentase YoY tidak terdistorsi sektor berbasis kredit kecil.",
+            help="Sektor dengan nilai kredit masih kecil disembunyikan agar persentase pertumbuhan tidak menipu (menghindari small-base effect pada klasifikasi KBLI).",
             key="bi_idx_min_kredit",
         )
         min_kredit_t = MIN_KREDIT_OPTIONS[selected_min_label]
@@ -283,7 +313,7 @@ def render() -> None:
     df_bi_filt = df_bi.copy()
     if selected_segmen != "Semua Segmen":
         df_bi_filt = df_bi_filt[df_bi_filt["segmen_kredit"] == selected_segmen]
-    if selected_bank != "Semua (1–5)":
+    if selected_bank != "Semua Bank (1–5)":
         df_bi_filt = df_bi_filt[df_bi_filt["kelompok_bank_clean"] == selected_bank]
 
     # Terapkan filter IDX
@@ -292,7 +322,7 @@ def render() -> None:
         df_idx_filt = df_idx_filt[df_idx_filt["sektor_nama"] == selected_sektor]
 
     # ------------------------------------------------------------------------
-    # 2. HITUNG AGREGASI KBLI & KPI (SESUAI WIREFRAME CANVA)
+    # 2. HITUNG AGREGASI SEKTOR USAHA & KPI (SESUAI WIREFRAME CANVA)
     # ------------------------------------------------------------------------
     latest_dt = df_bi_filt["periode_date"].max() if not df_bi_filt.empty else pd.NaT
     py_dt = latest_dt - pd.DateOffset(years=1) if pd.notna(latest_dt) else pd.NaT
@@ -337,7 +367,7 @@ def render() -> None:
             .reset_index(drop=True)
         )
 
-    # Hot Sector (skala besar >= Rp 50 T, atau top 1 dari filter aktif jika lebih ketat)
+    # Sektor tumbuh tercepat (skala besar >= Rp 50 T, atau top 1 dari filter aktif jika lebih ketat)
     hot_sector_name = "-"
     hot_sector_delta = "Data tidak tersedia"
     if not kbli_valid.empty:
@@ -367,23 +397,27 @@ def render() -> None:
         f"Total Kredit ({periode_label})",
         format_rp_triliun(cur_kredit_t),
         delta=f"{format_pct(yoy_kredit_pct)} YoY" if yoy_kredit_pct is not None else "YoY N/A",
+        help="Total pinjaman perbankan nasional (BI SEKI). Angka YoY menunjukkan pertumbuhan dibanding bulan yang sama tahun sebelumnya.",
     )
     k2.metric(
-        "Hot Sector (Skala Besar)",
+        "Sektor Tumbuh Tercepat",
         hot_sector_name,
         delta=hot_sector_delta,
+        help="Sektor usaha skala besar (klasifikasi KBLI Bank Indonesia) dengan lonjakan penyaluran kredit tahunan (YoY) tertinggi.",
     )
     k3.metric(
-        "Prospek Kas Tumbuh >10%",
-        f"{emiten_cash_up:,} / {total_emiten:,} Emiten",
-        delta=f"{emiten_sehat:,} Status Sehat ({format_id_number(sehat_pct, 0)}%)",
+        "Uang Tunai Naik >10%",
+        f"{emiten_cash_up:,} / {total_emiten:,} Perusahaan",
+        delta=f"{emiten_sehat:,} Kondisi Sehat ({format_id_number(sehat_pct, 0)}%)",
         delta_color="off",
+        help="Perusahaan terbuka (IDX) dengan kenaikan kas >10% dibanding laporan sebelumnya — indikasi kuat kesiapan anggaran ekspansi.",
     )
     k4.metric(
-        "Peringatan Risiko Modal",
-        f"{emiten_defisiensi:,} Emiten",
-        delta="Defisiensi Modal (Ekuitas ≤ 0)",
+        "Peringatan Modal Minus",
+        f"{emiten_defisiensi:,} Perusahaan",
+        delta="Utang > Aset (Risiko Tinggi)",
         delta_color="inverse" if emiten_defisiensi > 0 else "off",
+        help="Perusahaan dengan total utang lebih besar dari seluruh asetnya (Defisiensi Modal / Ekuitas ≤ 0). Perlu kehati-hatian tinggi saat menawarkan kontrak.",
     )
 
     st.divider()
@@ -391,12 +425,16 @@ def render() -> None:
     # ------------------------------------------------------------------------
     # 3. GRAFIK BI SEKI BERDAMPINGAN
     # ------------------------------------------------------------------------
+    st.caption(
+        "💡 *Panduan baca: Tren grafik kiri yang menanjak menunjukkan bank sedang aktif menyalurkan pembiayaan, "
+        "sedangkan grafik kanan menunjukkan sektor usaha mana yang paling cepat menyerap kredit tersebut.*"
+    )
     bi_left, bi_right = st.columns([1.2, 1.0])
     top5_kbli_for_ai = kbli_valid.head(5).copy() if not kbli_valid.empty else pd.DataFrame()
 
     with bi_left:
         if df_bi_filt.empty:
-            st.info("Tidak ada data tren kredit untuk kombinasi filter BI SEKI ini.")
+            st.info("Tidak ada data tren kredit untuk kombinasi filter BI ini.")
         else:
             trend_df = (
                 df_bi_filt.groupby("periode_date", as_index=False)["nilai_kredit_miliar_rp"]
@@ -432,7 +470,7 @@ def render() -> None:
     with bi_right:
         if kbli_valid.empty:
             st.warning(
-                f"Tidak ada sektor KBLI memenuhi filter {selected_min_label}. Coba turunkan ambang batas."
+                f"Tidak ada sektor usaha yang memenuhi batas {selected_min_label}. Coba turunkan batas minimumnya."
             )
         else:
             top5_plot = top5_kbli_for_ai.sort_values("yoy_growth_pct", ascending=True).copy()
@@ -464,47 +502,54 @@ def render() -> None:
                 cliponaxis=False,
                 hovertemplate=(
                     "<b>%{customdata[0]}</b><br>"
-                    "YoY Growth: %{x:+.2f}%<br>"
+                    "Pertumbuhan Tahunan (YoY): %{x:+.2f}%<br>"
                     "Nilai Kredit: Rp %{customdata[1]:,.2f} T<extra></extra>"
                 ),
             )
             _apply_dark_plotly_style(
                 fig_kbli,
-                title=f"Top 5 Sektor KBLI Tumbuh Tercepat (% YoY, {periode_label})",
+                title=f"Top 5 Sektor Usaha Tumbuh Tercepat (% YoY, {periode_label})",
             )
             fig_kbli.update_layout(
-                xaxis_title="Pertumbuhan YoY (%)",
+                xaxis_title="Pertumbuhan Tahunan / YoY (%)",
                 yaxis_title="",
                 coloraxis_showscale=False,
                 margin=dict(l=10, r=105, t=42, b=12),
             )
             st.plotly_chart(fig_kbli, use_container_width=True, key="bi_idx_top5_kbli")
             if (top5_plot["kredit_triliun_rp"] < 10.0).any():
-                st.caption("* Bertanda bintang = basis kredit kecil (< Rp 10 T / small-base effect).")
+                st.caption(
+                    "* Sektor dengan nilai kredit masih kecil (< Rp 10 T), sehingga persentase pertumbuhan bisa tampak jauh lebih tinggi."
+                )
 
     st.divider()
 
     # ------------------------------------------------------------------------
     # 4. BARIS KONTROL SEJAJAR: SEARCH + STATUS CHIPS + TOMBOL AI SALES BRIEF
     # ------------------------------------------------------------------------
+    st.caption(
+        "💡 *Panduan baca: Semakin hijau statusnya dan semakin besar uang tunainya, "
+        "semakin aman perusahaan ini dijadikan prioritas penawaran.*"
+    )
+
     lbl_all = f"Semua ({total_emiten})"
     lbl_sehat = f"Sehat ({emiten_sehat})"
-    lbl_high = f"High Lev ({emiten_high_lev})"
-    lbl_def = f"Defisiensi ({emiten_defisiensi})"
+    lbl_high = f"Utang Tinggi ({emiten_high_lev})"
+    lbl_def = f"Modal Minus ({emiten_defisiensi})"
 
-    c_search, c_status, c_ai = st.columns([1.15, 1.95, 0.9], vertical_alignment="bottom")
+    c_search, c_status, c_ai = st.columns([1.1, 2.0, 0.9], vertical_alignment="bottom")
 
     with c_search:
         search_emiten = st.text_input(
-            "Cari Kode / Nama Emiten",
-            placeholder="🔍 Cari kode/emiten (BRPT, INDF, TLKM...)",
+            "Cari Kode / Nama Perusahaan",
+            placeholder="🔍 Cari kode/perusahaan (INDF, ADRO, TLKM...)",
             label_visibility="collapsed",
             key="bi_idx_search_emiten",
         )
 
     with c_status:
         selected_chip = st.segmented_control(
-            "Status Kesehatan",
+            "Status Keuangan",
             options=[lbl_all, lbl_sehat, lbl_high, lbl_def],
             default=lbl_all,
             label_visibility="collapsed",
@@ -518,6 +563,7 @@ def render() -> None:
             "✨ Generate AI Sales Brief",
             type="primary",
             use_container_width=True,
+            help="Merangkum data kredit BI & keuangan perusahaan IDX secara dinamis sesuai 4 filter yang sedang aktif di atas.",
             key="bi_idx_btn_ai",
         )
 
@@ -528,7 +574,7 @@ def render() -> None:
                 for _, row in top5_kbli_for_ai.iterrows()
             )
             if not top5_kbli_for_ai.empty
-            else "- Tidak ada sektor memenuhi ambang batas filter."
+            else "- Tidak ada sektor memenuhi batas minimum filter."
         )
         top_prospects = (
             df_idx_filt[
@@ -541,44 +587,87 @@ def render() -> None:
         prospect_lines = (
             "\n".join(
                 f"- {r['kode_emiten']} ({r['nama_perusahaan']}, {r['sektor_nama']}): "
-                f"Kas Rp {r['cash_triliun_idr']:,.2f} T, Cash Growth {r['cash_growth_pct']:+.1f}%, DER {r['der_ratio']:.2f}x"
+                f"Uang Tunai Rp {r['cash_triliun_idr']:,.2f} T, Kenaikan Kas {r['cash_growth_pct']:+.1f}% (vs periode sebelumnya), "
+                f"Rasio Utang (DER) {r['der_ratio']:.2f}x"
                 for _, r in top_prospects.iterrows()
             )
             if not top_prospects.empty
-            else "- Tidak ada emiten berstatus Sehat dengan pertumbuhan kas > 10% pada filter ini."
+            else "- Tidak ada perusahaan berstatus Sehat dengan kenaikan kas > 10% pada filter ini."
         )
 
-        ai_cache_key = (
-            f"bi_idx_ai_brief|{selected_segmen}|{selected_bank}|{selected_sektor}|{selected_min_label}"
+        # Siapkan Top 5 perusahaan berisiko tinggi (Utang Tinggi & Modal Minus) agar mitigasi konkret
+        df_risky = (
+            df_idx_filt[
+                df_idx_filt["financial_health_flag"].isin(
+                    ["High Leverage (DER > 2)", "Defisiensi Modal (High Risk)"]
+                )
+            ]
+            .sort_values("cash_triliun_idr", ascending=False)
+            .head(5)
         )
-        prompt = f"""Kamu adalah Senior B2B Market Intelligence & Sales Strategist di PLN Icon Plus.
-Susun AI Sales Brief yang tajam dan terukur berdasarkan data agregasi berikut:
+        if not df_risky.empty:
+            risky_rows = []
+            for _, r in df_risky.iterrows():
+                status_txt = (
+                    "Modal Minus (Utang > Aset)"
+                    if "Defisiensi" in str(r["financial_health_flag"])
+                    else "Utang Tinggi"
+                )
+                der_txt = (
+                    f"{r['der_ratio']:.2f}x"
+                    if pd.notna(r["der_ratio"])
+                    else "Ekuitas Negatif"
+                )
+                risky_rows.append(
+                    f"- {r['kode_emiten']} ({r['nama_perusahaan']}, {r['sektor_nama']}): "
+                    f"Status {status_txt}, Uang Tunai Rp {r['cash_triliun_idr']:,.2f} T, DER {der_txt}"
+                )
+            risky_lines = "\n".join(risky_rows)
+        else:
+            risky_lines = (
+                "- Tidak ada perusahaan berstatus Utang Tinggi / Modal Minus pada filter aktif."
+            )
+
+        ai_cache_key = (
+            f"bi_idx_ai_brief_v3|{selected_segmen}|{selected_bank}|{selected_sektor}|{selected_min_label}"
+        )
+        prompt = f"""Kamu adalah Senior Market Intelligence & B2B Sales Strategist di PLN Icon Plus.
+Susun ringkasan penjualan (AI Sales Brief) yang ringkas, padat, dan langsung dipahami tim Sales & manajemen non-finansial. Gunakan HANYA angka & nama perusahaan dari data di bawah.
+
+ATURAN WAJIB:
+1. Langsung masuk ke isi tanpa kalimat pembuka basa-basi. Target panjang total 180–240 kata agar nyaman dibaca cepat tanpa banyak scroll.
+2. Gunakan Bahasa Indonesia bisnis yang ramah orang awam (tulis arahan praktis seperti "uang muka lebih besar", "tempo pembayaran lebih singkat", atau "jaminan bank" daripada singkatan ToP/CBD).
+3. ATURAN KETAT LABEL YoY: Kata "YoY" HANYA boleh dipakai untuk pertumbuhan kredit BI SEKI. Untuk kenaikan kas perusahaan IDX, JANGAN pernah menulis "YoY"—cukup tulis "(+X%)" atau "naik +X%".
+4. JANGAN gunakan tag HTML apa pun (seperti <br>) di dalam tabel Markdown. Pisahkan item dalam satu sel dengan tanda titik koma (;) secara ringkas.
 
 KONTEKS FILTER:
 - Segmen Kredit BI: {selected_segmen} | Kelompok Bank: {selected_bank} | Periode Terakhir: {periode_label}
-- Sektor Emiten IDX: {selected_sektor} | Filter Min. Kredit KBLI: {selected_min_label}
+- Sektor Usaha IDX: {selected_sektor} | Filter Min. Kredit Sektor: {selected_min_label}
 
 RINGKASAN KPI:
 - Total Kredit BI: {format_rp_triliun(cur_kredit_t)} (YoY: {format_pct(yoy_kredit_pct)})
-- Hot Sector (Skala Besar): {hot_sector_name} ({hot_sector_delta})
-- Emiten Terpantau: {total_emiten} (Sehat: {emiten_sehat}, High Leverage: {emiten_high_lev}, Defisiensi Modal: {emiten_defisiensi})
-- Emiten Kas Tumbuh > 10%: {emiten_cash_up} / {total_emiten}
+- Sektor Tumbuh Tercepat: {hot_sector_name} ({hot_sector_delta})
+- Perusahaan Terpantau: {total_emiten} (Sehat: {emiten_sehat}, Utang Tinggi: {emiten_high_lev}, Modal Minus: {emiten_defisiensi})
+- Perusahaan dengan Uang Tunai Naik > 10%: {emiten_cash_up} / {total_emiten}
 
-TOP 5 SEKTOR KBLI PERTUMBUHAN YoY TERTINGGI ({selected_min_label}):
+TOP 5 SEKTOR USAHA PERTUMBUHAN KREDIT YoY TERTINGGI ({selected_min_label}):
 {top_kbli_lines}
 
-TOP PROSPEK EMITEN (SEHAT & KAS TUMBUH > 10%):
+TOP PROSPEK PERUSAHAAN (KONDISI SEHAT & UANG TUNAI NAIK > 10%):
 {prospect_lines}
 
-Buat output dalam 3 bagian ringkas (Bahasa Indonesia profesional):
-1. **Momentum Sektor Utama** (2–3 kalimat merangkum arah ekspansi kredit).
-2. **Prioritas Prospek B2B** (3–5 bullet berisi rekomendasi sektor/emiten prioritas beserta alasan likuiditas & solusi IT/konektivitas yang relevan).
-3. **Catatan Mitigasi Risiko** (2 bullet terkait emiten High Leverage / Defisiensi Modal yang perlu kehati-hatian kredit).
+CONTOH TOP 5 PERUSAHAAN BERISIKO (UTANG TINGGI / MODAL MINUS) TERBESAR PADA FILTER AKTIF:
+{risky_lines}
+
+Susun output dalam PERSIS 3 bagian berikut:
+1. **Ringkasan Eksekutif:** Maksimal 2 kalimat merangkum arah ekspansi kredit perbankan dan fokus utama tim sales.
+2. **Prioritas Prospek B2B (Tabel Markdown):** Kolom `Kluster & Perusahaan | Uang Tunai & Rasio Utang | Solusi PLN Icon Plus` (3 baris terkuat). Kelompokkan perusahaan sesuai sektor aslinya (jangan mencampur sektor tambang/material ke infrastruktur), maksimal 3 perusahaan per kluster dengan format ringkas: `ADRO Rp 19,69 T (+11,0%, DER 0,32x)`.
+3. **Catatan Mitigasi Risiko:** 2 bullet ringkas (masing-masing 1–2 kalimat) yang menyebut 3–4 contoh konkret perusahaan berisiko terbesar beserta angkanya, serta langkah pengamanan pembayaran yang praktis.
 """
         _popup_ai_sales_brief(ai_cache_key, prompt)
 
     # ------------------------------------------------------------------------
-    # 5. TABEL LEAD SCORING EMITEN IDX
+    # 5. TABEL LEAD SCORING PERUSAHAAN IDX
     # ------------------------------------------------------------------------
     df_table = df_idx_filt.copy()
     if search_emiten.strip():
@@ -604,23 +693,18 @@ Buat output dalam 3 bagian ringkas (Bahasa Indonesia profesional):
     )
 
     if df_table.empty:
-        st.info("Tidak ada emiten yang cocok dengan kriteria pencarian dan filter status saat ini.")
+        st.info("Tidak ada perusahaan yang cocok dengan kriteria pencarian dan filter status saat ini.")
     else:
-        badge_map = {
-            "Sehat": "🟢 Sehat",
-            "High Leverage (DER > 2)": "🟡 High Leverage",
-            "Defisiensi Modal (High Risk)": "🔴 Defisiensi Modal",
-        }
         display_df = pd.DataFrame(
             {
                 "Kode": df_table["kode_emiten"],
                 "Nama Perusahaan": df_table["nama_perusahaan"],
                 "Sektor": df_table["sektor_nama"],
                 "Mata Uang": df_table["mata_uang_ringkas"],
-                "Kas (Rp T)": df_table["cash_triliun_idr"].round(2),
-                "Cash Growth (%)": df_table["cash_growth_pct"].round(2),
-                "DER": df_table["der_ratio"].round(2),
-                "Status": df_table["financial_health_flag"].map(badge_map).fillna(
+                "Uang Tunai (Rp T)": df_table["cash_triliun_idr"].round(2),
+                "Kenaikan Kas (%)": df_table["cash_growth_pct"].round(2),
+                "Rasio Utang (DER)": df_table["der_ratio"].round(2),
+                "Status Keuangan": df_table["financial_health_flag"].map(HEALTH_BADGE_MAP).fillna(
                     df_table["financial_health_flag"]
                 ),
                 "Laporan": df_table["link_sumber"],
@@ -633,9 +717,25 @@ Buat output dalam 3 bagian ringkas (Bahasa Indonesia profesional):
             use_container_width=True,
             height=430,
             column_config={
-                "Kas (Rp T)": st.column_config.NumberColumn("Kas (Rp T)", format="Rp %.2f T"),
-                "Cash Growth (%)": st.column_config.NumberColumn("Cash Growth", format="%.2f%%"),
-                "DER": st.column_config.NumberColumn("DER", format="%.2f"),
-                "Laporan": st.column_config.LinkColumn("Sumber", display_text="Buka ↗"),
+                "Uang Tunai (Rp T)": st.column_config.NumberColumn(
+                    "Uang Tunai (Rp T)",
+                    format="Rp %.2f T",
+                    help="Posisi kas & setara kas terbaru yang sudah disetarakan ke Rupiah Triliun.",
+                ),
+                "Kenaikan Kas (%)": st.column_config.NumberColumn(
+                    "Kenaikan Kas",
+                    format="%.2f%%",
+                    help="Perubahan uang tunai dibanding periode laporan keuangan sebelumnya.",
+                ),
+                "Rasio Utang (DER)": st.column_config.NumberColumn(
+                    "Rasio Utang (DER)",
+                    format="%.2f",
+                    help="Perbandingan total utang terhadap modal sendiri (Debt-to-Equity Ratio). Di atas 2,00 berarti Utang Tinggi.",
+                ),
+                "Status Keuangan": st.column_config.TextColumn(
+                    "Status Keuangan",
+                    help="Sehat: utang terkendali | Utang Tinggi: total utang > 2x modal (DER > 2) | Modal Minus: utang melebihi seluruh aset (Ekuitas ≤ 0).",
+                ),
+                "Laporan": st.column_config.LinkColumn("Laporan Keuangan", display_text="Buka ↗"),
             },
         )
