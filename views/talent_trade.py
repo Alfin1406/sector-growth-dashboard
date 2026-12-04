@@ -422,18 +422,6 @@ def render():
                 filtered_jobs["source"].fillna("").astype(str).str.strip() == selected_source
             ]
 
-    # Career KPI dan distribusi status tetap memakai seluruh data.
-    # Filter status/perusahaan dipakai untuk tabel perusahaan aktif.
-    filtered_careers = careers.copy()
-    if not filtered_careers.empty:
-        if selected_company != "Semua":
-            filtered_careers = filtered_careers[
-                filtered_careers["company"].astype(str) == selected_company
-            ]
-        filtered_careers = filtered_careers[
-            filtered_careers["status_clean"].fillna("UNKNOWN").astype(str) == selected_status
-        ]
-
     filtered_monthly = monthly.copy()
     if not filtered_monthly.empty and selected_period != "Semua":
         filtered_monthly = filtered_monthly[
@@ -505,6 +493,11 @@ def render():
             career_all["status_clean"]
             .fillna("UNKNOWN").astype(str).str.strip().str.upper()
         )
+        # Pastikan hanya ada tiga kategori status yang digunakan dashboard.
+        career_all.loc[
+            ~career_all["status_clean"].isin(["OPEN", "CLOSED", "UNKNOWN"]),
+            "status_clean"
+        ] = "UNKNOWN"
         career_all["company"] = (
             career_all["company"].fillna("").astype(str).str.strip()
         )
@@ -636,23 +629,39 @@ def render():
         else:
             st.info("Belum ada data Career Pages.")
 
-        st.markdown('<div class="panel-title">Perusahaan dengan Lowongan OPEN</div>', unsafe_allow_html=True)
-        active_df = (
-            career_scope[career_scope["status_clean"] == "OPEN"].copy()
+        # Dropdown Status memfilter tabel, bukan KPI dan grafik distribusi.
+        status_label = selected_status
+        st.markdown(
+            f'<div class="panel-title">Perusahaan dengan Lowongan {status_label}</div>',
+            unsafe_allow_html=True
+        )
+
+        selected_status_df = (
+            career_scope[career_scope["status_clean"] == selected_status].copy()
             if not career_scope.empty else pd.DataFrame()
         )
-        if not active_df.empty:
-            active_df = (
-                active_df.groupby("company").size()
-                .reset_index(name="Lowongan OPEN")
-                .sort_values("Lowongan OPEN", ascending=False)
+
+        if not selected_status_df.empty:
+            status_table = (
+                selected_status_df.groupby("company").size()
+                .reset_index(name=f"Lowongan {status_label}")
+                .sort_values(f"Lowongan {status_label}", ascending=False)
                 .rename(columns={"company": "Perusahaan"})
             )
-            show_table(active_df, min(205, 48 + len(active_df) * 38))
+            show_table(
+                status_table,
+                min(205, 48 + len(status_table) * 38)
+            )
         else:
-            st.info("Belum ada perusahaan dengan lowongan OPEN.")
+            st.info(
+                f"Tidak ada lowongan berstatus {status_label} "
+                "untuk pilihan perusahaan ini."
+            )
 
-        st.caption("Hanya perusahaan dengan lowongan berstatus OPEN yang ditampilkan.")
+        st.caption(
+            f"Tabel menampilkan perusahaan dengan lowongan berstatus {status_label}. "
+            "Grafik distribusi tetap membandingkan OPEN, CLOSED, dan UNKNOWN."
+        )
 
     # 3. TRADE ACTIVITY
     with col_trade:
