@@ -1,10 +1,11 @@
+import html
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from utils.ai import generate_ai_summary
 from utils.db import fetch_cached_dataframe
-from utils.ui import render_page_header
 
 # ============================================================================
 # QUERY DEFINITIONS (SILVER VIEW + FALLBACK CTE IDENTIK SAAT PRA-MIGRASI)
@@ -200,7 +201,6 @@ MONTH_ID = {
     7: "Jul", 8: "Ags", 9: "Sep", 10: "Okt", 11: "Nov", 12: "Des",
 }
 
-# Nama industri ditaruh di depan agar langsung terbaca orang awam, singkatan satker di belakang
 SATKER_FRIENDLY_LABEL = {
     "PPDP": "Asuransi & Dana Pensiun (PPDP)",
     "PVML": "Pembiayaan & Pegadaian (PVML)",
@@ -322,6 +322,94 @@ def _apply_dark_plotly_style(fig, title: str = "") -> None:
     )
 
 
+def _render_styled_page_header(title: str, subtitle: str, tags: list[str]) -> None:
+    chips_html = "".join(
+        '<span style="display:inline-block;background:rgba(55,243,255,0.10);'
+        'border:1px solid rgba(55,243,255,0.28);color:#8ef7ff;font-size:0.72rem;'
+        'font-weight:700;padding:2px 9px;border-radius:999px;margin-right:6px;">'
+        f"{html.escape(tag)}</span>"
+        for tag in tags
+    )
+    header_html = (
+        '<div style="margin-bottom:14px;">'
+        f'<div style="font-size:2.05rem;font-weight:800;color:#ffffff;line-height:1.2;margin-bottom:6px;">'
+        f"{html.escape(title)}</div>"
+        '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;">'
+        f'<span style="color:#cbd5e1;font-size:0.92rem;line-height:1.45;">{html.escape(subtitle)}</span>'
+        f"<div>{chips_html}</div>"
+        "</div>"
+        '<hr style="border:none;border-top:1px solid rgba(148,163,184,0.20);margin:14px 0 0 0;">'
+        "</div>"
+    )
+    st.markdown(header_html, unsafe_allow_html=True)
+
+
+def _render_kpi_card(
+    title: str,
+    value: str,
+    badge: str,
+    accent: str = "cyan",
+    tooltip: str = "",
+) -> None:
+    palettes = {
+        "cyan": {
+            "border": "rgba(55, 243, 255, 0.40)",
+            "bg": "linear-gradient(145deg, rgba(55,243,255,0.11) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#67f5ff",
+            "badge_bg": "rgba(55, 243, 255, 0.14)",
+            "badge_txt": "#8ef7ff",
+        },
+        "green": {
+            "border": "rgba(22, 184, 135, 0.45)",
+            "bg": "linear-gradient(145deg, rgba(22,184,135,0.13) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#34e8b4",
+            "badge_bg": "rgba(22, 184, 135, 0.16)",
+            "badge_txt": "#6ef3cb",
+        },
+        "red": {
+            "border": "rgba(239, 91, 102, 0.48)",
+            "bg": "linear-gradient(145deg, rgba(239,91,102,0.13) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#ff7b85",
+            "badge_bg": "rgba(239, 91, 102, 0.16)",
+            "badge_txt": "#ffa3aa",
+        },
+        "amber": {
+            "border": "rgba(238, 216, 21, 0.42)",
+            "bg": "linear-gradient(145deg, rgba(238,216,21,0.11) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#f6e05e",
+            "badge_bg": "rgba(238, 216, 21, 0.14)",
+            "badge_txt": "#faec94",
+        },
+        "slate": {
+            "border": "rgba(148, 163, 184, 0.32)",
+            "bg": "linear-gradient(145deg, rgba(148,163,184,0.08) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#e2e8f0",
+            "badge_bg": "rgba(148, 163, 184, 0.14)",
+            "badge_txt": "#cbd5e1",
+        },
+    }
+    p = palettes.get(accent, palettes["cyan"])
+    val_size = "1.46rem" if len(value) > 15 else "1.68rem"
+    title_attr = f' title="{html.escape(tooltip)}"' if tooltip else ""
+
+    card_html = (
+        f'<div{title_attr} style="background:{p["bg"]};border:1px solid {p["border"]};'
+        f'border-radius:12px;padding:14px 16px;height:118px;display:flex;'
+        f'flex-direction:column;justify-content:space-between;box-sizing:border-box;">'
+        f'<div style="color:#a9bdd6;font-size:0.74rem;font-weight:700;'
+        f'letter-spacing:0.04em;text-transform:uppercase;">{html.escape(title)}</div>'
+        f'<div style="color:{p["val"]};font-size:{val_size};font-weight:800;'
+        f'line-height:1.18;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+        f"{html.escape(value)}</div>"
+        f'<div><span style="display:inline-block;background:{p["badge_bg"]};'
+        f'color:{p["badge_txt"]};font-size:0.75rem;font-weight:700;'
+        f'padding:3px 9px;border-radius:999px;max-width:100%;white-space:nowrap;'
+        f'overflow:hidden;text-overflow:ellipsis;">{html.escape(badge)}</span></div>'
+        f"</div>"
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
+
+
 # ============================================================================
 # DATA LOADER
 # ============================================================================
@@ -382,7 +470,7 @@ def _popup_ai_regulatory_brief(cache_key: str, prompt: str) -> None:
             data=brief_text,
             file_name="ai_ringkasan_regulasi_ojk_idx.md",
             mime="text/markdown",
-            use_container_width=True,
+            width="stretch",
             key=f"dl_{cache_key}",
         )
 
@@ -391,10 +479,11 @@ def _popup_ai_regulatory_brief(cache_key: str, prompt: str) -> None:
 # MAIN RENDER FUNCTION
 # ============================================================================
 def render() -> None:
-    render_page_header(
+    _render_styled_page_header(
         "🛡️ Regulatory & Risk Radar",
         "Radar perusahaan baru berizin OJK, peringatan sanksi/pencabutan izin, arah aturan baru, "
         "serta sinyal ekspansi dan risiko keluar bursa.",
+        ["OJK Pengumuman", "Rancangan Regulasi OJK", "Aksi Bursa IDX"],
     )
 
     try:
@@ -408,73 +497,74 @@ def render() -> None:
         return
 
     # ------------------------------------------------------------------------
-    # 1. BARIS 4 FILTER DROPDOWN (SESUAI WIREFRAME CANVA)
+    # 1. BARIS 4 FILTER DROPDOWN DALAM FILTER BAR TERBINGKAI
     # ------------------------------------------------------------------------
-    f1, f2, f3, f4 = st.columns(4)
+    with st.container(border=True):
+        f1, f2, f3, f4 = st.columns(4, gap="medium")
 
-    with f1:
-        selected_rentang = st.selectbox(
-            "Rentang Waktu",
-            list(RENTANG_DAYS.keys()),
-            index=0,
-            help="Rentang waktu dihitung mundur dari tanggal pengumuman/pencatatan terbaru pada masing-masing sumber data.",
-            key="reg_filter_rentang",
+        with f1:
+            selected_rentang = st.selectbox(
+                "Rentang Waktu",
+                list(RENTANG_DAYS.keys()),
+                index=0,
+                help="Rentang waktu dihitung mundur dari tanggal pengumuman/pencatatan terbaru pada masing-masing sumber data.",
+                key="reg_filter_rentang",
+            )
+            rentang_days = RENTANG_DAYS[selected_rentang]
+
+        df_p_time = _filter_by_days(df_ojk_p, "tanggal_rilis", rentang_days)
+        df_r_time = _filter_by_days(df_ojk_r, "tanggal_rilis", rentang_days)
+        df_ca_time = _filter_by_days(df_ca, "tanggal_pencatatan", rentang_days)
+
+        kat_ojk_opts = [
+            "Semua",
+            "Red Flag (Sanksi / Cabut Izin / Tutup)",
+            "Prospek Baru (Izin Usaha Baru)",
+            "Update Entitas (Rebranding)",
+            "Lainnya",
+        ]
+        with f2:
+            selected_kat_ojk = st.selectbox(
+                "Kategori Pengumuman OJK",
+                kat_ojk_opts,
+                index=0,
+                format_func=lambda x: (
+                    f"Semua ({len(df_p_time)})" if x == "Semua" else KATEGORI_OJK_DISPLAY.get(x, x)
+                ),
+                help="Pisahkan pengumuman OJK berdasarkan peluang izin usaha baru, peringatan sanksi/cabut izin, atau pembaruan nama perusahaan.",
+                key="reg_filter_kat_ojk",
+            )
+
+        satker_opts = (
+            ["Semua"] + sorted(df_r_time["satker_label"].dropna().unique().tolist())
+            if not df_r_time.empty
+            else ["Semua"]
         )
-        rentang_days = RENTANG_DAYS[selected_rentang]
+        with f3:
+            selected_satker = st.selectbox(
+                "Bidang Industri (OJK)",
+                satker_opts,
+                index=0,
+                help="Kelompok industri keuangan yang menjadi sasaran rancangan peraturan OJK (berdasarkan satuan kerja pengawas).",
+                key="reg_filter_satker",
+            )
 
-    df_p_time = _filter_by_days(df_ojk_p, "tanggal_rilis", rentang_days)
-    df_r_time = _filter_by_days(df_ojk_r, "tanggal_rilis", rentang_days)
-    df_ca_time = _filter_by_days(df_ca, "tanggal_pencatatan", rentang_days)
-
-    kat_ojk_opts = [
-        "Semua",
-        "Red Flag (Sanksi / Cabut Izin / Tutup)",
-        "Prospek Baru (Izin Usaha Baru)",
-        "Update Entitas (Rebranding)",
-        "Lainnya",
-    ]
-    with f2:
-        selected_kat_ojk = st.selectbox(
-            "Kategori Pengumuman OJK",
-            kat_ojk_opts,
-            index=0,
-            format_func=lambda x: (
-                f"Semua ({len(df_p_time)})" if x == "Semua" else KATEGORI_OJK_DISPLAY.get(x, x)
-            ),
-            help="Pisahkan pengumuman OJK berdasarkan peluang izin usaha baru, peringatan sanksi/cabut izin, atau pembaruan nama perusahaan.",
-            key="reg_filter_kat_ojk",
-        )
-
-    satker_opts = (
-        ["Semua"] + sorted(df_r_time["satker_label"].dropna().unique().tolist())
-        if not df_r_time.empty
-        else ["Semua"]
-    )
-    with f3:
-        selected_satker = st.selectbox(
-            "Bidang Industri (OJK)",
-            satker_opts,
-            index=0,
-            help="Kelompok industri keuangan yang menjadi sasaran rancangan peraturan OJK (berdasarkan satuan kerja pengawas).",
-            key="reg_filter_satker",
-        )
-
-    sinyal_opts = [
-        "Semua",
-        "Sinyal Ekspansi / Pendanaan",
-        "Risiko Tinggi (Delisting)",
-        "Aksi Likuiditas Pasar",
-        "Lainnya",
-    ]
-    with f4:
-        selected_sinyal = st.selectbox(
-            "Sinyal Aksi Bursa (IDX)",
-            sinyal_opts,
-            index=0,
-            format_func=lambda x: "Semua" if x == "Semua" else SINYAL_FRIENDLY_LABEL.get(x, x),
-            help="Saring aksi korporasi perusahaan terbuka di bursa: penggalangan dana ekspansi, risiko keluar bursa, atau pemecahan saham.",
-            key="reg_filter_sinyal",
-        )
+        sinyal_opts = [
+            "Semua",
+            "Sinyal Ekspansi / Pendanaan",
+            "Risiko Tinggi (Delisting)",
+            "Aksi Likuiditas Pasar",
+            "Lainnya",
+        ]
+        with f4:
+            selected_sinyal = st.selectbox(
+                "Sinyal Aksi Bursa (IDX)",
+                sinyal_opts,
+                index=0,
+                format_func=lambda x: "Semua" if x == "Semua" else SINYAL_FRIENDLY_LABEL.get(x, x),
+                help="Saring aksi korporasi perusahaan terbuka di bursa: penggalangan dana ekspansi, risiko keluar bursa, atau pemecahan saham.",
+                key="reg_filter_sinyal",
+            )
 
     # Terapkan filter ke masing-masing dataset
     df_p_filt = df_p_time.copy()
@@ -490,7 +580,7 @@ def render() -> None:
         df_ca_filt = df_ca_filt[df_ca_filt["kategori_sinyal"] == selected_sinyal]
 
     # ------------------------------------------------------------------------
-    # 2. BARIS 4 KARTU KPI RADAR (SESUAI WIREFRAME CANVA)
+    # 2. BARIS 4 KARTU KPI RADAR BERWARNA
     # ------------------------------------------------------------------------
     df_prospek = df_p_filt[df_p_filt["kategori_pengumuman"] == "Prospek Baru (Izin Usaha Baru)"]
     df_redflag = df_p_filt[df_p_filt["kategori_pengumuman"] == "Red Flag (Sanksi / Cabut Izin / Tutup)"]
@@ -514,38 +604,42 @@ def render() -> None:
 
     prospek_period = _fmt_month_range(df_prospek["tanggal_rilis"]) if not df_prospek.empty else "-"
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric(
-        "PROSPEK BARU OJK",
-        f"{len(df_prospek):,} Perusahaan",
-        delta=f"Izin Usaha Baru ({prospek_period})",
-        delta_color="off",
-        help="Perusahaan yang baru memperoleh izin usaha atau pengesahan dari OJK — potensial membutuhkan infrastruktur jaringan & IT awal.",
-    )
-    k2.metric(
-        "PERINGATAN OJK (RED FLAG)",
-        f"{len(df_redflag):,} Dokumen",
-        delta="Sanksi / Cabut Izin / Tutup",
-        delta_color="inverse" if len(df_redflag) > 0 else "off",
-        help="Pengumuman resmi OJK terkait sanksi administratif, perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha.",
-    )
-    k3.metric(
-        "SINYAL EKSPANSI BURSA",
-        f"{len(df_ekspansi):,} Aksi",
-        delta="Sedang Galang Dana / Ekspansi",
-        delta_color="off",
-        help=(
-            f"Aksi penggalangan dana perusahaan di bursa saham (IDX). "
-            f"Rincian instrumen: Warrant ({cnt_warrant}), Rights Issue ({cnt_rights}), Obligasi Konversi/MCB ({cnt_mcb})."
-        ),
-    )
-    k4.metric(
-        "RISIKO KELUAR BURSA",
-        f"{len(df_delist):,} Aksi",
-        delta=f"{cnt_delist_full} Keluar Bursa + {cnt_delist_part} Sebagian",
-        delta_color="inverse" if len(df_delist) > 0 else "off",
-        help="Perusahaan yang tercatat keluar dari bursa saham (Delisting / Partial Delisting). Wajib diwaspadai untuk kelayakan kredit & kontrak jangka panjang.",
-    )
+    k1, k2, k3, k4 = st.columns(4, gap="medium")
+    with k1:
+        _render_kpi_card(
+            "Prospek Baru OJK",
+            f"{len(df_prospek):,} Perusahaan",
+            f"Izin Usaha Baru ({prospek_period})",
+            accent="green" if len(df_prospek) > 0 else "slate",
+            tooltip="Perusahaan yang baru memperoleh izin usaha atau pengesahan dari OJK, potensial membutuhkan infrastruktur jaringan dan IT awal.",
+        )
+    with k2:
+        _render_kpi_card(
+            "Peringatan OJK (Red Flag)",
+            f"{len(df_redflag):,} Dokumen",
+            "Sanksi / Cabut Izin / Tutup" if len(df_redflag) > 0 else "Tidak Ada Peringatan",
+            accent="red" if len(df_redflag) > 0 else "green",
+            tooltip="Pengumuman resmi OJK terkait sanksi administratif, perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha.",
+        )
+    with k3:
+        _render_kpi_card(
+            "Sinyal Ekspansi Bursa",
+            f"{len(df_ekspansi):,} Aksi",
+            "Sedang Galang Dana / Ekspansi",
+            accent="cyan" if len(df_ekspansi) > 0 else "slate",
+            tooltip=(
+                f"Aksi penggalangan dana perusahaan di bursa saham (IDX). "
+                f"Rincian instrumen: Warrant ({cnt_warrant}), Rights Issue ({cnt_rights}), Obligasi Konversi/MCB ({cnt_mcb})."
+            ),
+        )
+    with k4:
+        _render_kpi_card(
+            "Risiko Keluar Bursa",
+            f"{len(df_delist):,} Aksi",
+            f"{cnt_delist_full} Keluar Bursa · {cnt_delist_part} Sebagian" if len(df_delist) > 0 else "Tidak Ada Delisting",
+            accent="red" if len(df_delist) > 0 else "green",
+            tooltip="Perusahaan yang tercatat keluar dari bursa saham (Delisting / Partial Delisting). Wajib diwaspadai untuk kelayakan kredit dan kontrak jangka panjang.",
+        )
 
     st.divider()
 
@@ -556,9 +650,6 @@ def render() -> None:
 
     with mid_left:
         st.subheader("📢 Feed Pengumuman OJK")
-        st.caption(
-            "💡 *Hijau = perusahaan baru potensial; Merah = peringatan sanksi atau izin dicabut yang perlu diwaspadai.*"
-        )
 
         chip_all = f"Semua ({len(df_p_filt)})"
         chip_rf = f"Peringatan: {len(df_redflag)}"
@@ -613,7 +704,7 @@ def render() -> None:
             st.dataframe(
                 feed_display,
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
                 height=350,
                 column_config={
                     "Tanggal": st.column_config.TextColumn("Tanggal", width="small"),
@@ -631,14 +722,10 @@ def render() -> None:
             ai_reg_clicked = st.button(
                 "✨ AI Ringkasan Regulasi",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 help="Merangkum rancangan aturan OJK, peringatan risiko, dan aksi bursa secara dinamis sesuai 4 filter yang sedang aktif di atas.",
                 key="reg_btn_ai_summary",
             )
-
-        st.caption(
-            "💡 *Semakin banyak rancangan aturan di suatu industri, semakin tinggi kebutuhan sistem IT, keamanan data, dan pelaporan di sektor tersebut.*"
-        )
 
         if df_r_filt.empty:
             st.info("Tidak ada rancangan aturan OJK untuk filter aktif.")
@@ -676,7 +763,7 @@ def render() -> None:
                 height=295,
                 xaxis=dict(dtick=2),
             )
-            st.plotly_chart(fig_reg, use_container_width=True, key="reg_bar_satker")
+            st.plotly_chart(fig_reg, width="stretch", key="reg_bar_satker")
 
             latest_regs = df_r_filt.head(2)
             if not latest_regs.empty:
@@ -701,14 +788,14 @@ def render() -> None:
                 st.dataframe(
                     reg_table,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                     height=240,
                     column_config={
                         "Link": st.column_config.LinkColumn("Dokumen", display_text="Buka ↗", width="small"),
                     },
                 )
 
-    # Trigger popup AI Ringkasan Dampak Regulasi (dengan pemisahan status keuangan emiten ekspansi!)
+    # Trigger popup AI Ringkasan Dampak Regulasi
     if ai_reg_clicked:
         reg_by_satker = (
             "\n".join(
@@ -747,7 +834,6 @@ def render() -> None:
             else "- Tidak ada peringatan sanksi/cabut izin OJK pada filter aktif."
         )
 
-        # Pisahkan perusahaan ekspansi IDX berdasarkan kondisi keuangannya agar tidak mencampur Sehat vs Berisiko
         df_eks_sehat = (
             df_ekspansi[df_ekspansi["financial_health_flag"] == "Sehat"]
             .drop_duplicates(subset=["kode_emiten"])
@@ -846,16 +932,11 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
     # 4. PANEL BAWAH: RADAR AKSI PERUSAHAAN DI BURSA (IDX)
     # ------------------------------------------------------------------------
     st.subheader(f"📊 Radar Aksi Perusahaan di Bursa ({len(df_ca_filt)} Aksi Tercatat)")
-    st.caption(
-        "💡 *Perusahaan yang sedang menggalang dana berpeluang melakukan ekspansi bisnis, "
-        "sedangkan perusahaan yang keluar bursa perlu pembatasan risiko pembayaran.*"
-    )
 
     if df_ca_filt.empty:
         st.info("Tidak ada data aksi perusahaan di bursa untuk filter aktif.")
         return
 
-    # Chip filter per jenis aksi
     tindakan_counts = df_ca_filt["jenis_tindakan"].value_counts()
     chip_options = [f"Semua ({len(df_ca_filt)})"]
     chip_to_tindakan: dict[str, str | None] = {chip_options[0]: None}
@@ -883,7 +964,6 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
         else df_ca_filt.copy()
     )
 
-    # 4A. Tabel Ringkasan per Kategori Sinyal (1 tabel utama persis wireframe Canva)
     summary_rows = []
     kategori_order = [
         "Sinyal Ekspansi / Pendanaan",
@@ -933,11 +1013,10 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
         st.dataframe(
             pd.DataFrame(summary_rows),
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             height=min(185, 42 + 36 * len(summary_rows)),
         )
 
-    # 4B. Detail Baris Aksi Perusahaan (default tertutup agar tampilan awal 1 tabel persis Canva)
     with st.expander(
         f"🔍 Lihat Detail Perusahaan & Aksi Bursa ({len(df_ca_view)} Baris)",
         expanded=False,
@@ -968,7 +1047,6 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
                 | df_ca_detail["jenis_tindakan"].fillna("").str.contains(kw_ca, case=False, regex=False)
             ]
 
-        # Urutkan perusahaan yang sudah punya Laporan Keuangan di baris paling atas
         df_ca_detail = df_ca_detail.sort_values(
             by=["terhubung_lk", "tanggal_pencatatan"],
             ascending=[False, False],
@@ -997,14 +1075,10 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
             }
         )
 
-        st.caption(
-            "💡 *Baris dengan status 'Data Keuangan Belum Tersedia' tetap ditampilkan agar peringatan keluar bursa "
-            "dan aksi perusahaan terbaru tetap terpantau utuh.*"
-        )
         st.dataframe(
             detail_display,
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             height=340,
             column_config={
                 "Jumlah Saham": st.column_config.NumberColumn("Jumlah Saham", format="%,.0f"),
