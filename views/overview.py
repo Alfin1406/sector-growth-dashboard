@@ -17,9 +17,12 @@ from sqlalchemy.engine import Engine
 from utils.ai import generate_ai_summary
 from utils.db import get_engine
 from utils.ui import (
+    apply_plotly_theme,
     format_id_number,
     format_pct,
     format_rp_triliun,
+    is_light_mode,
+    render_kpi_card,
     render_page_header,
 )
 
@@ -455,161 +458,48 @@ def _short_text(text_val: Any, max_len: int = 58) -> str:
     return s[: max_len - 1].rstrip() + "…"
 
 
-def _render_kpi_card(
-    title: str,
-    value: str,
-    badge: str,
-    accent: str = "cyan",
-    subnote: str = "",
-    horizontal: bool = False,
-) -> None:
-    palettes = {
-        "cyan": {
-            "border": "rgba(55, 243, 255, 0.40)",
-            "bg": "linear-gradient(145deg, rgba(55,243,255,0.11) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#67f5ff",
-            "badge_bg": "rgba(55, 243, 255, 0.14)",
-            "badge_txt": "#8ef7ff",
-        },
-        "green": {
-            "border": "rgba(22, 184, 135, 0.45)",
-            "bg": "linear-gradient(145deg, rgba(22,184,135,0.13) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#34e8b4",
-            "badge_bg": "rgba(22, 184, 135, 0.16)",
-            "badge_txt": "#6ef3cb",
-        },
-        "red": {
-            "border": "rgba(239, 91, 102, 0.48)",
-            "bg": "linear-gradient(145deg, rgba(239,91,102,0.13) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#ff7b85",
-            "badge_bg": "rgba(239, 91, 102, 0.16)",
-            "badge_txt": "#ffa3aa",
-        },
-        "amber": {
-            "border": "rgba(238, 216, 21, 0.42)",
-            "bg": "linear-gradient(145deg, rgba(238,216,21,0.11) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#f6e05e",
-            "badge_bg": "rgba(238, 216, 21, 0.14)",
-            "badge_txt": "#faec94",
-        },
-        "slate": {
-            "border": "rgba(148, 163, 184, 0.32)",
-            "bg": "linear-gradient(145deg, rgba(148,163,184,0.08) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#e2e8f0",
-            "badge_bg": "rgba(148, 163, 184, 0.14)",
-            "badge_txt": "#cbd5e1",
-        },
-    }
-    p = palettes.get(accent, palettes["cyan"])
-
-    if horizontal:
-        sub_html = (
-            f"<div style='color:#cbd5e1;font-size:0.82rem;margin-top:6px;'>{html.escape(subnote)}</div>"
-            if subnote
-            else ""
-        )
-        st.markdown(
-            f"""
-            <div style="
-                background:{p['bg']};
-                border:1px solid {p['border']};
-                border-radius:12px;
-                padding:16px 20px;
-                margin-bottom:0;
-                display:flex;
-                align-items:center;
-                justify-content:space-between;
-                gap:16px;
-                height:116px;
-                box-sizing:border-box;
-            ">
-                <div>
-                    <div style="color:#a9bdd6;font-size:0.75rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">
-                        {html.escape(title)}
-                    </div>
-                    <div style="color:{p['val']};font-size:1.82rem;font-weight:800;line-height:1.18;margin-top:6px;">
-                        {html.escape(value)}
-                    </div>
-                </div>
-                <div style="text-align:right;">
-                    <span style="
-                        display:inline-block;
-                        background:{p['badge_bg']};
-                        color:{p['badge_txt']};
-                        font-size:0.78rem;
-                        font-weight:700;
-                        padding:4px 10px;
-                        border-radius:999px;
-                        white-space:nowrap;
-                    ">{html.escape(badge)}</span>
-                    {sub_html}
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    else:
-        st.markdown(
-            f"""
-            <div style="
-                background:{p['bg']};
-                border:1px solid {p['border']};
-                border-radius:12px;
-                padding:14px 18px;
-                margin-bottom:0;
-                height:116px;
-                display:flex;
-                flex-direction:column;
-                justify-content:space-between;
-                box-sizing:border-box;
-            ">
-                <div style="color:#a9bdd6;font-size:0.75rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">
-                    {html.escape(title)}
-                </div>
-                <div style="color:{p['val']};font-size:1.82rem;font-weight:800;line-height:1.18;">
-                    {html.escape(value)}
-                </div>
-                <div>
-                    <span style="
-                        display:inline-block;
-                        background:{p['badge_bg']};
-                        color:{p['badge_txt']};
-                        font-size:0.76rem;
-                        font-weight:700;
-                        padding:3px 9px;
-                        border-radius:999px;
-                    ">{html.escape(badge)}</span>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-
 def _render_risk_grid_2x2(cards: list[tuple[str, str, str, str]]) -> None:
     """Render 4 kartu risiko dalam CSS Grid 2x2 setinggi tepat 252px (sejajar grafik kiri)."""
+    light = is_light_mode()
     items_html = []
+
     for title, value, note, accent in cards:
-        if accent == "red":
-            border = "rgba(239, 91, 102, 0.50)"
-            bg = "linear-gradient(145deg, rgba(239,91,102,0.12) 0%, rgba(16,25,52,0.85) 78%)"
-            val_color = "#ff7b85"
+        if light:
+            if accent == "red":
+                border = "rgba(185, 28, 28, 0.36)"
+                bg = "linear-gradient(145deg, rgba(220,38,38,0.10) 0%, #efeae1 78%)"
+                val_color = "#b91c1c"
+            else:
+                border = "rgba(180, 83, 9, 0.38)"
+                bg = "linear-gradient(145deg, rgba(217,119,6,0.12) 0%, #efeae1 78%)"
+                val_color = "#b45309"
+            title_color = "#524c44"
+            note_color = "#524c44"
+            shadow = "box-shadow:0 1px 3px rgba(31,29,26,0.07);"
         else:
-            border = "rgba(238, 216, 21, 0.45)"
-            bg = "linear-gradient(145deg, rgba(238,216,21,0.10) 0%, rgba(16,25,52,0.85) 78%)"
-            val_color = "#f6e05e"
+            if accent == "red":
+                border = "rgba(239, 91, 102, 0.50)"
+                bg = "linear-gradient(145deg, rgba(239,91,102,0.12) 0%, rgba(16,25,52,0.85) 78%)"
+                val_color = "#ff7b85"
+            else:
+                border = "rgba(238, 216, 21, 0.45)"
+                bg = "linear-gradient(145deg, rgba(238,216,21,0.10) 0%, rgba(16,25,52,0.85) 78%)"
+                val_color = "#f6e05e"
+            title_color = "#9eb0c7"
+            note_color = "#b8c6d9"
+            shadow = ""
 
         card_html = (
             f'<div style="background:{bg};border:1px solid {border};border-radius:12px;'
             f'padding:12px 15px;height:120px;display:flex;flex-direction:column;'
-            f'justify-content:center;box-sizing:border-box;">'
-            f'<div style="color:#9eb0c7;font-size:0.74rem;font-weight:700;'
+            f'justify-content:center;box-sizing:border-box;{shadow}">'
+            f'<div style="color:{title_color};font-size:0.74rem;font-weight:700;'
             f'letter-spacing:0.03em;text-transform:uppercase;">{html.escape(title)}</div>'
             f'<div style="color:{val_color};font-size:1.50rem;font-weight:800;'
             f'line-height:1.2;margin:4px 0;">{html.escape(value)}</div>'
-            f'<div style="color:#b8c6d9;font-size:0.76rem;line-height:1.25;">'
-            f'{html.escape(note)}</div>'
-            f'</div>'
+            f'<div style="color:{note_color};font-size:0.76rem;line-height:1.25;">'
+            f"{html.escape(note)}</div>"
+            f"</div>"
         )
         items_html.append(card_html)
 
@@ -631,9 +521,9 @@ def _render_module_card_content(
     chips_html = "".join(
         "<span style='"
         "display:inline-block;"
-        "background:rgba(55,243,255,0.10);"
-        "border:1px solid rgba(55,243,255,0.24);"
-        "color:#93e5ff;"
+        "background:var(--sg-chip-bg);"
+        "border:1px solid var(--sg-chip-border);"
+        "color:var(--sg-chip-txt);"
         "font-size:0.72rem;"
         "font-weight:600;"
         "padding:2px 8px;"
@@ -646,15 +536,15 @@ def _render_module_card_content(
         f"""
         <div style="min-height:132px;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:8px;">
             <div>
-                <div style="font-size:1.12rem;font-weight:750;color:#f1f5f9;margin-bottom:8px;">
+                <div style="font-size:1.12rem;font-weight:750;color:var(--sg-text);margin-bottom:8px;">
                     {icon} {html.escape(title)}
                 </div>
                 <div style="margin-bottom:10px;">
                     {chips_html}
                 </div>
             </div>
-            <div style="font-size:0.86rem;line-height:1.45;color:#dbe7f5;">
-                📌 <strong style="color:#ffffff;">Temuan terbaru:</strong> {finding_html}
+            <div style="font-size:0.86rem;line-height:1.45;color:var(--sg-subtext);">
+                📌 <strong style="color:var(--sg-text);">Temuan terbaru:</strong> {finding_html}
             </div>
         </div>
         """,
@@ -999,18 +889,41 @@ def _render_ai_action_card(
     aksi_label: str,
     accent: str = "cyan",
 ) -> None:
-    if accent == "red":
-        border = "rgba(239, 91, 102, 0.45)"
-        bg = "linear-gradient(155deg, rgba(239,91,102,0.10) 0%, rgba(16,25,52,0.88) 75%)"
-        title_color = "#ff8a93"
-        tag_bg = "rgba(239, 91, 102, 0.16)"
-        tag_txt = "#ffb3b9"
+    light = is_light_mode()
+    if light:
+        if accent == "red":
+            border = "rgba(185, 28, 28, 0.36)"
+            bg = "linear-gradient(155deg, rgba(220,38,38,0.09) 0%, #efeae1 78%)"
+            title_color = "#b91c1c"
+            tag_bg = "rgba(185, 28, 28, 0.13)"
+            tag_txt = "#991b1b"
+        else:
+            border = "rgba(14, 116, 144, 0.34)"
+            bg = "linear-gradient(155deg, rgba(14,116,144,0.10) 0%, #efeae1 78%)"
+            title_color = "#0e7490"
+            tag_bg = "rgba(4, 120, 87, 0.14)"
+            tag_txt = "#065f46"
+        target_color = "#1f1d1a"
+        label_muted = "#524c44"
+        alasan_color = "#3f3a34"
+        divider_color = "#c7beb0"
     else:
-        border = "rgba(55, 243, 255, 0.35)"
-        bg = "linear-gradient(155deg, rgba(55,243,255,0.09) 0%, rgba(16,25,52,0.88) 75%)"
-        title_color = "#67f5ff"
-        tag_bg = "rgba(22, 184, 135, 0.18)"
-        tag_txt = "#6ef3cb"
+        if accent == "red":
+            border = "rgba(239, 91, 102, 0.45)"
+            bg = "linear-gradient(155deg, rgba(239,91,102,0.10) 0%, rgba(16,25,52,0.88) 75%)"
+            title_color = "#ff8a93"
+            tag_bg = "rgba(239, 91, 102, 0.16)"
+            tag_txt = "#ffb3b9"
+        else:
+            border = "rgba(55, 243, 255, 0.35)"
+            bg = "linear-gradient(155deg, rgba(55,243,255,0.09) 0%, rgba(16,25,52,0.88) 75%)"
+            title_color = "#67f5ff"
+            tag_bg = "rgba(22, 184, 135, 0.18)"
+            tag_txt = "#6ef3cb"
+        target_color = "#e2e8f0"
+        label_muted = "#9eb0c7"
+        alasan_color = "#b8c6d9"
+        divider_color = "rgba(148,163,184,0.16)"
 
     judul = html.escape(str(item.get("judul", "-")))
     target = html.escape(str(item.get("target", "-")))
@@ -1021,18 +934,18 @@ def _render_ai_action_card(
         f'<div style="background:{bg};border:1px solid {border};border-radius:12px;'
         f'padding:13px 15px;min-height:176px;display:flex;flex-direction:column;'
         f'justify-content:space-between;box-sizing:border-box;">'
-        f'<div>'
+        f"<div>"
         f'<div style="color:{title_color};font-size:0.96rem;font-weight:800;margin-bottom:6px;">{judul}</div>'
-        f'<div style="font-size:0.82rem;color:#e2e8f0;margin-bottom:7px;line-height:1.35;">'
-        f'<strong style="color:#9eb0c7;">Target:</strong> {target}</div>'
+        f'<div style="font-size:0.82rem;color:{target_color};margin-bottom:7px;line-height:1.35;">'
+        f'<strong style="color:{label_muted};">Target:</strong> {target}</div>'
         f'<div style="margin-bottom:8px;">'
         f'<span style="display:inline-block;background:{tag_bg};color:{tag_txt};'
         f'font-size:0.78rem;font-weight:700;padding:3px 9px;border-radius:8px;line-height:1.3;">'
-        f'{html.escape(aksi_label)}: {aksi}</span></div>'
-        f'</div>'
-        f'<div style="font-size:0.80rem;color:#b8c6d9;line-height:1.38;'
-        f'border-top:1px solid rgba(148,163,184,0.16);padding-top:7px;">{alasan}</div>'
-        f'</div>'
+        f"{html.escape(aksi_label)}: {aksi}</span></div>"
+        f"</div>"
+        f'<div style="font-size:0.80rem;color:{alasan_color};line-height:1.38;'
+        f'border-top:1px solid {divider_color};padding-top:7px;">{alasan}</div>'
+        f"</div>"
     )
     st.markdown(card_html, unsafe_allow_html=True)
 
@@ -1043,6 +956,7 @@ def _render_ai_executive_panel(
     risk_rows: list[dict[str, str]],
 ) -> None:
     context_hash = hashlib.sha256(ai_context.encode("utf-8")).hexdigest()[:12]
+    light = is_light_mode()
 
     with st.container(border=True):
         st.markdown("#### ✨ AI Executive Summary (Lintas Sektor)")
@@ -1092,7 +1006,7 @@ def _render_ai_executive_panel(
 
             with result_area:
                 st.markdown(
-                    '<hr style="border:none;border-top:1px solid rgba(148,163,184,0.18);margin:4px 0 12px 0;">',
+                    '<hr style="border:none;border-top:1px solid var(--sg-divider);margin:4px 0 12px 0;">',
                     unsafe_allow_html=True,
                 )
                 if parsed is None:
@@ -1100,15 +1014,28 @@ def _render_ai_executive_panel(
                     dl_content = raw_output
                 else:
                     is_risk_mode = selected_mode == "🛡️ Fokus Mitigasi Risiko"
-                    banner_border = "rgba(239,91,102,0.55)" if is_risk_mode else "rgba(55,243,255,0.45)"
-                    banner_bg = "rgba(239,91,102,0.12)" if is_risk_mode else "rgba(55,243,255,0.10)"
+                    if light:
+                        banner_border = "#dc2626" if is_risk_mode else "#0284c7"
+                        banner_bg = (
+                            "rgba(239, 68, 68, 0.10)" if is_risk_mode else "rgba(14, 165, 233, 0.11)"
+                        )
+                        banner_text = "#0f172a"
+                    else:
+                        banner_border = (
+                            "rgba(239,91,102,0.55)" if is_risk_mode else "rgba(55,243,255,0.45)"
+                        )
+                        banner_bg = (
+                            "rgba(239,91,102,0.12)" if is_risk_mode else "rgba(55,243,255,0.10)"
+                        )
+                        banner_text = "#f1f5f9"
+
                     kesimpulan = html.escape(str(parsed.get("kesimpulan", "")))
 
                     st.markdown(
                         f'<div style="background:{banner_bg};border-left:4px solid {banner_border};'
-                        f'border-radius:8px;padding:10px 14px;margin-bottom:12px;'
-                        f'color:#f1f5f9;font-size:0.93rem;font-weight:600;line-height:1.4;">'
-                        f'💡 {kesimpulan}</div>',
+                        f"border-radius:8px;padding:10px 14px;margin-bottom:12px;"
+                        f'color:{banner_text};font-size:0.93rem;font-weight:600;line-height:1.4;">'
+                        f"💡 {kesimpulan}</div>",
                         unsafe_allow_html=True,
                     )
 
@@ -1169,6 +1096,7 @@ def render() -> None:
     render_page_header(
         "🏠 Executive Overview — Sector Growth & Risk Intelligence",
         "Ringkasan lintas sektor untuk membaca peluang pertumbuhan, kekuatan kas emiten, dan sinyal risiko utama.",
+        tags=["BKPM", "BI SEKI", "BPS Exim", "IDX", "OJK"],
     )
 
     snapshot = _load_overview_snapshot()
@@ -1229,7 +1157,6 @@ def render() -> None:
     # ------------------------------------------------------------------------
     r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
 
-    # KPI 1: BKPM
     if not bkpm_latest.empty:
         row_b = bkpm_latest.iloc[0]
         bkpm_period = f"TW{int(row_b['quarter'])} {int(row_b['year'])}"
@@ -1239,7 +1166,7 @@ def render() -> None:
         pma_share = (pma_t / inv_total * 100.0) if inv_total > 0 else 0.0
         pmdn_share = (pmdn_t / inv_total * 100.0) if inv_total > 0 else 0.0
         with r1_c1:
-            _render_kpi_card(
+            render_kpi_card(
                 f"Investasi BKPM ({bkpm_period})",
                 format_rp_triliun(inv_total, 1),
                 f"PMA {format_id_number(pma_share, 0)}% · PMDN {format_id_number(pmdn_share, 0)}%",
@@ -1249,20 +1176,19 @@ def render() -> None:
         bkpm_period = "-"
         inv_total = None
         with r1_c1:
-            _render_kpi_card(
+            render_kpi_card(
                 "Investasi BKPM",
                 "—",
                 "Data belum tersedia" if not errors["bkpm"] else "Gagal memuat BKPM",
                 accent="slate",
             )
 
-    # KPI 2: BI SEKI Kredit Usaha (B2B)
     if bi_metrics["total_t"] is not None:
         yoy_val = bi_metrics["yoy_pct"]
         yoy_txt = f"{format_pct(yoy_val)} YoY" if yoy_val is not None else "YoY N/A"
         kredit_accent = "cyan" if (yoy_val is None or yoy_val >= 0) else "amber"
         with r1_c2:
-            _render_kpi_card(
+            render_kpi_card(
                 f"Kredit Usaha B2B ({bi_metrics['periode_label']})",
                 format_rp_triliun(bi_metrics["total_t"], 1),
                 yoy_txt,
@@ -1270,14 +1196,13 @@ def render() -> None:
             )
     else:
         with r1_c2:
-            _render_kpi_card(
+            render_kpi_card(
                 "Kredit Usaha B2B (BI)",
                 "—",
                 "Data belum tersedia" if not errors["bi"] else "Gagal memuat BI",
                 accent="slate",
             )
 
-    # KPI 3: Neraca Perdagangan (BPS)
     if not trade_latest.empty:
         t_row = trade_latest.iloc[0]
         trade_period = _fmt_month_id(t_row["periode_date"])
@@ -1302,7 +1227,7 @@ def render() -> None:
             tb_bil = None
 
         with r1_c3:
-            _render_kpi_card(
+            render_kpi_card(
                 f"Neraca Dagang ({trade_period})",
                 tb_val_str,
                 tb_status,
@@ -1313,7 +1238,7 @@ def render() -> None:
         tb_bil = None
         tb_status = "-"
         with r1_c3:
-            _render_kpi_card(
+            render_kpi_card(
                 "Neraca Dagang (BPS)",
                 "—",
                 "Data belum tersedia" if not errors["trade"] else "Gagal memuat Trade",
@@ -1321,12 +1246,11 @@ def render() -> None:
             )
     st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
 
-    # Baris KPI Bawah (2 kartu horizontal compact: Emiten Sehat & Radar Risiko)
     r2_c1, r2_c2 = st.columns(2, gap="medium")
 
     with r2_c1:
         if idx_metrics["total"] > 0 and idx_metrics["sehat_pct"] is not None:
-            _render_kpi_card(
+            render_kpi_card(
                 "Emiten Sehat (IDX)",
                 f"{format_id_number(idx_metrics['sehat_pct'], 0)}% Sehat",
                 f"{idx_metrics['sehat']:,} / {idx_metrics['total']:,} Perusahaan",
@@ -1335,7 +1259,7 @@ def render() -> None:
                 horizontal=True,
             )
         else:
-            _render_kpi_card(
+            render_kpi_card(
                 "Emiten Sehat (IDX)",
                 "—",
                 "Data belum tersedia" if not errors["idx"] else "Gagal memuat IDX",
@@ -1346,7 +1270,7 @@ def render() -> None:
     with r2_c2:
         if not errors["ojk"] or not errors["ca"]:
             total_risk_signals = ojk_redflag_cnt + ca_delist_cnt
-            _render_kpi_card(
+            render_kpi_card(
                 "Radar Risiko (OJK & IDX)",
                 f"{total_risk_signals:,} Sinyal",
                 f"{ojk_redflag_cnt} Red Flag · {ca_delist_cnt} Delisting",
@@ -1355,7 +1279,7 @@ def render() -> None:
                 horizontal=True,
             )
         else:
-            _render_kpi_card(
+            render_kpi_card(
                 "Radar Risiko (OJK & IDX)",
                 "—",
                 "Gagal memuat OJK/Bursa",
@@ -1368,10 +1292,9 @@ def render() -> None:
     # ------------------------------------------------------------------------
     # 2. BARIS 2 — SOROTAN UTAMA: PELUANG VS RISIKO (TERPISAH 2 BARIS AGAR SEJAJAR)
     # ------------------------------------------------------------------------
-
-    # BARIS 2A: Judul Kolom + Grafik Kiri & 4 Kartu Risiko Kanan
     top_opp, top_risk = st.columns(2, gap="large")
     top5_kbli = bi_metrics["top5_kbli"]
+    light = is_light_mode()
 
     with top_opp:
         st.subheader("🟢 Sinyal Peluang Teratas")
@@ -1411,21 +1334,22 @@ def render() -> None:
                         "Total Kredit: Rp %{customdata[1]:,.2f} T<extra></extra>"
                     ),
                 )
+                apply_plotly_theme(fig_bi, transparent_plot=True)
+                grid_col = "rgba(15, 23, 42, 0.10)" if light else "rgba(157,168,191,0.12)"
+                title_col = "#0f172a" if light else "#ecf7ff"
                 fig_bi.update_layout(
                     title=dict(
                         text=f"Top 5 Sektor Kredit Usaha Tumbuh Tercepat (% YoY, {bi_metrics['periode_label']})",
-                        font=dict(size=13),
+                        font=dict(size=13, color=title_col),
                     ),
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    font=dict(color="#ecf7ff", size=11),
+                    font=dict(size=11, color=title_col),
                     height=194,
                     margin=dict(l=4, r=12, t=28, b=22),
                     xaxis=dict(
                         title=dict(text="", standoff=0),
                         automargin=False,
                         range=[0, x_upper],
-                        gridcolor="rgba(157,168,191,0.12)",
+                        gridcolor=grid_col,
                         zeroline=False,
                     ),
                     yaxis=dict(title=dict(text=""), showgrid=False),
@@ -1433,8 +1357,8 @@ def render() -> None:
                 )
                 st.plotly_chart(fig_bi, width="stretch", key="overview_top5_kbli_chart")
                 st.markdown(
-                    '<div style="text-align:center;font-size:0.78rem;color:#cbd5e1;margin-top:-16px;line-height:1.2;">'
-                    'Pertumbuhan Tahunan / YoY (%)</div>',
+                    '<div style="text-align:center;font-size:0.78rem;color:var(--sg-subtext);margin-top:-16px;line-height:1.2;">'
+                    "Pertumbuhan Tahunan / YoY (%)</div>",
                     unsafe_allow_html=True,
                 )
 
@@ -1498,7 +1422,7 @@ def render() -> None:
                 st.dataframe(
                     disp_bkpm,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                     height=225,
                     column_config={
                         "Subsektor": st.column_config.TextColumn("Subsektor", width="medium"),
@@ -1531,7 +1455,7 @@ def render() -> None:
                 st.dataframe(
                     disp_sehat,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                     height=225,
                     column_config={
                         "Kode": st.column_config.TextColumn("Kode", width="small"),
@@ -1568,7 +1492,7 @@ def render() -> None:
                 st.dataframe(
                     disp_rf,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                     height=225,
                     column_config={
                         "Tanggal": st.column_config.TextColumn(width="small"),
@@ -1620,7 +1544,7 @@ def render() -> None:
                 st.dataframe(
                     disp_risk,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                     height=225,
                     column_config={
                         "Kode": st.column_config.TextColumn("Kode", width="small"),
@@ -1646,8 +1570,8 @@ def render() -> None:
         else "data kredit perbankan tersedia"
     )
     macro_finding_html = (
-        f"Investasi tercepat: <strong style='color:#ffffff;'>{html.escape(top_bkpm_txt)}</strong> · "
-        f"Kredit B2B tercepat: <strong style='color:#ffffff;'>{html.escape(top_kbli_txt)}</strong>."
+        f"Investasi tercepat: <strong style='color:var(--sg-text);'>{html.escape(top_bkpm_txt)}</strong> · "
+        f"Kredit B2B tercepat: <strong style='color:var(--sg-text);'>{html.escape(top_kbli_txt)}</strong>."
     )
 
     if not ojk_r_df.empty:
@@ -1655,13 +1579,13 @@ def render() -> None:
         satker_name = SATKER_SHORT.get(str(top_reg["satker"]), str(top_reg["satker"]))
         reg_cnt = int(top_reg["jumlah"])
         reg_finding_html = (
-            f"Rancangan aturan terbanyak di <strong style='color:#ffffff;'>{html.escape(satker_name)}</strong> "
-            f"({reg_cnt:,} dokumen), disertai <strong style='color:#ffffff;'>{ca_ekspansi_cnt:,} aksi galang dana</strong> bursa."
+            f"Rancangan aturan terbanyak di <strong style='color:var(--sg-text);'>{html.escape(satker_name)}</strong> "
+            f"({reg_cnt:,} dokumen), disertai <strong style='color:var(--sg-text);'>{ca_ekspansi_cnt:,} aksi galang dana</strong> bursa."
         )
     else:
         reg_finding_html = (
-            f"Tercatat <strong style='color:#ffffff;'>{ojk_prospek_cnt:,} izin baru OJK</strong> dan "
-            f"<strong style='color:#ffffff;'>{ojk_redflag_cnt:,} peringatan Red Flag</strong>."
+            f"Tercatat <strong style='color:var(--sg-text);'>{ojk_prospek_cnt:,} izin baru OJK</strong> dan "
+            f"<strong style='color:var(--sg-text);'>{ojk_redflag_cnt:,} peringatan Red Flag</strong>."
         )
 
     open_jobs = int(talent_sum.iloc[0]["career_open_count"] or 0) if not talent_sum.empty else 0
@@ -1677,8 +1601,8 @@ def render() -> None:
         else "data komoditas HS2 tersedia"
     )
     talent_finding_html = (
-        f"<strong style='color:#ffffff;'>{open_jobs:,} lowongan OPEN</strong> di "
-        f"<strong style='color:#ffffff;'>{open_comp:,} perusahaan</strong> "
+        f"<strong style='color:var(--sg-text);'>{open_jobs:,} lowongan OPEN</strong> di "
+        f"<strong style='color:var(--sg-text);'>{open_comp:,} perusahaan</strong> "
         f"(tersibuk: {html.escape(top_hire_sector)}) · Ekspor terbesar: {html.escape(top_hs2_txt)}."
     )
 
@@ -1692,8 +1616,8 @@ def render() -> None:
             f' — terbaru: <em>"{html.escape(headline_raw)}"</em>' if headline_raw else ""
         )
         news_finding_html = (
-            f"<strong style='color:#ffffff;'>{total_news:,} artikel</strong> "
-            f"(<strong style='color:#ffffff;'>{recent_news:,}</strong> dalam 14 hari terakhir, "
+            f"<strong style='color:var(--sg-text);'>{total_news:,} artikel</strong> "
+            f"(<strong style='color:var(--sg-text);'>{recent_news:,}</strong> dalam 14 hari terakhir, "
             f"update {html.escape(latest_news_dt)}){headline_html}."
         )
         news_finding_plain = (

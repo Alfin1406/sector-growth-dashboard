@@ -1,11 +1,15 @@
-import html
-
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from utils.ai import generate_ai_summary
 from utils.db import fetch_cached_dataframe
+from utils.ui import (
+    apply_plotly_theme,
+    is_light_mode,
+    render_kpi_card,
+    render_page_header,
+)
 
 # ============================================================================
 # QUERY DEFINITIONS (SILVER VIEW + FALLBACK CTE IDENTIK SAAT PRA-MIGRASI)
@@ -312,102 +316,11 @@ def _filter_by_days(df: pd.DataFrame, date_col: str, days: int | None) -> pd.Dat
     return df[df[date_col] >= cutoff].copy()
 
 
-def _apply_dark_plotly_style(fig, title: str = "") -> None:
+def _apply_chart_style(fig, title: str = "") -> None:
+    apply_plotly_theme(fig, title=title)
     fig.update_layout(
-        title=title,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(16,25,52,0.35)",
-        font=dict(color="#ecf7ff"),
         margin=dict(l=12, r=36, t=38 if title else 12, b=12),
     )
-
-
-def _render_styled_page_header(title: str, subtitle: str, tags: list[str]) -> None:
-    chips_html = "".join(
-        '<span style="display:inline-block;background:rgba(55,243,255,0.10);'
-        'border:1px solid rgba(55,243,255,0.28);color:#8ef7ff;font-size:0.72rem;'
-        'font-weight:700;padding:2px 9px;border-radius:999px;margin-right:6px;">'
-        f"{html.escape(tag)}</span>"
-        for tag in tags
-    )
-    header_html = (
-        '<div style="margin-bottom:14px;">'
-        f'<div style="font-size:2.05rem;font-weight:800;color:#ffffff;line-height:1.2;margin-bottom:6px;">'
-        f"{html.escape(title)}</div>"
-        '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;">'
-        f'<span style="color:#cbd5e1;font-size:0.92rem;line-height:1.45;">{html.escape(subtitle)}</span>'
-        f"<div>{chips_html}</div>"
-        "</div>"
-        '<hr style="border:none;border-top:1px solid rgba(148,163,184,0.20);margin:14px 0 0 0;">'
-        "</div>"
-    )
-    st.markdown(header_html, unsafe_allow_html=True)
-
-
-def _render_kpi_card(
-    title: str,
-    value: str,
-    badge: str,
-    accent: str = "cyan",
-    tooltip: str = "",
-) -> None:
-    palettes = {
-        "cyan": {
-            "border": "rgba(55, 243, 255, 0.40)",
-            "bg": "linear-gradient(145deg, rgba(55,243,255,0.11) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#67f5ff",
-            "badge_bg": "rgba(55, 243, 255, 0.14)",
-            "badge_txt": "#8ef7ff",
-        },
-        "green": {
-            "border": "rgba(22, 184, 135, 0.45)",
-            "bg": "linear-gradient(145deg, rgba(22,184,135,0.13) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#34e8b4",
-            "badge_bg": "rgba(22, 184, 135, 0.16)",
-            "badge_txt": "#6ef3cb",
-        },
-        "red": {
-            "border": "rgba(239, 91, 102, 0.48)",
-            "bg": "linear-gradient(145deg, rgba(239,91,102,0.13) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#ff7b85",
-            "badge_bg": "rgba(239, 91, 102, 0.16)",
-            "badge_txt": "#ffa3aa",
-        },
-        "amber": {
-            "border": "rgba(238, 216, 21, 0.42)",
-            "bg": "linear-gradient(145deg, rgba(238,216,21,0.11) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#f6e05e",
-            "badge_bg": "rgba(238, 216, 21, 0.14)",
-            "badge_txt": "#faec94",
-        },
-        "slate": {
-            "border": "rgba(148, 163, 184, 0.32)",
-            "bg": "linear-gradient(145deg, rgba(148,163,184,0.08) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#e2e8f0",
-            "badge_bg": "rgba(148, 163, 184, 0.14)",
-            "badge_txt": "#cbd5e1",
-        },
-    }
-    p = palettes.get(accent, palettes["cyan"])
-    val_size = "1.46rem" if len(value) > 15 else "1.68rem"
-    title_attr = f' title="{html.escape(tooltip)}"' if tooltip else ""
-
-    card_html = (
-        f'<div{title_attr} style="background:{p["bg"]};border:1px solid {p["border"]};'
-        f'border-radius:12px;padding:14px 16px;height:118px;display:flex;'
-        f'flex-direction:column;justify-content:space-between;box-sizing:border-box;">'
-        f'<div style="color:#a9bdd6;font-size:0.74rem;font-weight:700;'
-        f'letter-spacing:0.04em;text-transform:uppercase;">{html.escape(title)}</div>'
-        f'<div style="color:{p["val"]};font-size:{val_size};font-weight:800;'
-        f'line-height:1.18;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
-        f"{html.escape(value)}</div>"
-        f'<div><span style="display:inline-block;background:{p["badge_bg"]};'
-        f'color:{p["badge_txt"]};font-size:0.75rem;font-weight:700;'
-        f'padding:3px 9px;border-radius:999px;max-width:100%;white-space:nowrap;'
-        f'overflow:hidden;text-overflow:ellipsis;">{html.escape(badge)}</span></div>'
-        f"</div>"
-    )
-    st.markdown(card_html, unsafe_allow_html=True)
 
 
 # ============================================================================
@@ -479,11 +392,11 @@ def _popup_ai_regulatory_brief(cache_key: str, prompt: str) -> None:
 # MAIN RENDER FUNCTION
 # ============================================================================
 def render() -> None:
-    _render_styled_page_header(
+    render_page_header(
         "🛡️ Regulatory & Risk Radar",
         "Radar perusahaan baru berizin OJK, peringatan sanksi/pencabutan izin, arah aturan baru, "
         "serta sinyal ekspansi dan risiko keluar bursa.",
-        ["OJK Pengumuman", "Rancangan Regulasi OJK", "Aksi Bursa IDX"],
+        tags=["OJK Pengumuman", "Rancangan Regulasi OJK", "Aksi Bursa IDX"],
     )
 
     try:
@@ -566,7 +479,6 @@ def render() -> None:
                 key="reg_filter_sinyal",
             )
 
-    # Terapkan filter ke masing-masing dataset
     df_p_filt = df_p_time.copy()
     if selected_kat_ojk != "Semua":
         df_p_filt = df_p_filt[df_p_filt["kategori_pengumuman"] == selected_kat_ojk]
@@ -606,7 +518,7 @@ def render() -> None:
 
     k1, k2, k3, k4 = st.columns(4, gap="medium")
     with k1:
-        _render_kpi_card(
+        render_kpi_card(
             "Prospek Baru OJK",
             f"{len(df_prospek):,} Perusahaan",
             f"Izin Usaha Baru ({prospek_period})",
@@ -614,7 +526,7 @@ def render() -> None:
             tooltip="Perusahaan yang baru memperoleh izin usaha atau pengesahan dari OJK, potensial membutuhkan infrastruktur jaringan dan IT awal.",
         )
     with k2:
-        _render_kpi_card(
+        render_kpi_card(
             "Peringatan OJK (Red Flag)",
             f"{len(df_redflag):,} Dokumen",
             "Sanksi / Cabut Izin / Tutup" if len(df_redflag) > 0 else "Tidak Ada Peringatan",
@@ -622,7 +534,7 @@ def render() -> None:
             tooltip="Pengumuman resmi OJK terkait sanksi administratif, perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha.",
         )
     with k3:
-        _render_kpi_card(
+        render_kpi_card(
             "Sinyal Ekspansi Bursa",
             f"{len(df_ekspansi):,} Aksi",
             "Sedang Galang Dana / Ekspansi",
@@ -633,7 +545,7 @@ def render() -> None:
             ),
         )
     with k4:
-        _render_kpi_card(
+        render_kpi_card(
             "Risiko Keluar Bursa",
             f"{len(df_delist):,} Aksi",
             f"{cnt_delist_full} Keluar Bursa · {cnt_delist_part} Sebagian" if len(df_delist) > 0 else "Tidak Ada Delisting",
@@ -736,6 +648,7 @@ def render() -> None:
                 .rename(columns={"size": "jumlah"})
                 .sort_values("jumlah", ascending=True)
             )
+            bar_scale = ["#0ea5e9", "#0284c7"] if is_light_mode() else ["#0ea5e9", "#37f3ff"]
             fig_reg = px.bar(
                 reg_counts,
                 x="jumlah",
@@ -744,7 +657,7 @@ def render() -> None:
                 text="jumlah",
                 custom_data=["target_industri"],
                 color="jumlah",
-                color_continuous_scale=["#0ea5e9", "#37f3ff"],
+                color_continuous_scale=bar_scale,
             )
             fig_reg.update_traces(
                 textposition="outside",
@@ -755,7 +668,7 @@ def render() -> None:
                     "Jumlah Rancangan: %{x} dokumen<extra></extra>"
                 ),
             )
-            _apply_dark_plotly_style(fig_reg, title="Rancangan Aturan per Bidang Industri")
+            _apply_chart_style(fig_reg, title="Rancangan Aturan per Bidang Industri")
             fig_reg.update_layout(
                 xaxis_title="Jumlah Rancangan",
                 yaxis_title="",
@@ -795,7 +708,6 @@ def render() -> None:
                     },
                 )
 
-    # Trigger popup AI Ringkasan Dampak Regulasi
     if ai_reg_clicked:
         reg_by_satker = (
             "\n".join(
