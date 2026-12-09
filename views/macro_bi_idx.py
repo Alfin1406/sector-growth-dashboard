@@ -1,12 +1,18 @@
-import html
-
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from utils.ai import generate_ai_summary
 from utils.db import fetch_cached_dataframe
-from utils.ui import format_id_number, format_pct, format_rp_triliun
+from utils.ui import (
+    apply_plotly_theme,
+    format_id_number,
+    format_pct,
+    format_rp_triliun,
+    is_light_mode,
+    render_kpi_card,
+    render_section_subtitle,
+)
 
 # ============================================================================
 # QUERY DEFINITIONS (SILVER VIEW + FALLBACK CTE IDENTIK SAAT PRA-MIGRASI)
@@ -172,90 +178,6 @@ def _fmt_month_id(dt: pd.Timestamp | None) -> str:
     return f"{MONTH_ID.get(dt.month, dt.strftime('%b'))} {dt.year}"
 
 
-def _render_section_subtitle(description: str, tags: list[str]) -> None:
-    chips_html = "".join(
-        '<span style="display:inline-block;background:rgba(55,243,255,0.10);'
-        'border:1px solid rgba(55,243,255,0.28);color:#8ef7ff;font-size:0.72rem;'
-        'font-weight:700;padding:2px 9px;border-radius:999px;margin-right:6px;">'
-        f"{html.escape(tag)}</span>"
-        for tag in tags
-    )
-    block_html = (
-        '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;'
-        'margin:-4px 0 14px 0;">'
-        f'<span style="color:#cbd5e1;font-size:0.90rem;line-height:1.4;">{html.escape(description)}</span>'
-        f"<div>{chips_html}</div>"
-        "</div>"
-    )
-    st.markdown(block_html, unsafe_allow_html=True)
-
-
-def _render_kpi_card(
-    title: str,
-    value: str,
-    badge: str,
-    accent: str = "cyan",
-    tooltip: str = "",
-) -> None:
-    palettes = {
-        "cyan": {
-            "border": "rgba(55, 243, 255, 0.40)",
-            "bg": "linear-gradient(145deg, rgba(55,243,255,0.11) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#67f5ff",
-            "badge_bg": "rgba(55, 243, 255, 0.14)",
-            "badge_txt": "#8ef7ff",
-        },
-        "green": {
-            "border": "rgba(22, 184, 135, 0.45)",
-            "bg": "linear-gradient(145deg, rgba(22,184,135,0.13) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#34e8b4",
-            "badge_bg": "rgba(22, 184, 135, 0.16)",
-            "badge_txt": "#6ef3cb",
-        },
-        "red": {
-            "border": "rgba(239, 91, 102, 0.48)",
-            "bg": "linear-gradient(145deg, rgba(239,91,102,0.13) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#ff7b85",
-            "badge_bg": "rgba(239, 91, 102, 0.16)",
-            "badge_txt": "#ffa3aa",
-        },
-        "amber": {
-            "border": "rgba(238, 216, 21, 0.42)",
-            "bg": "linear-gradient(145deg, rgba(238,216,21,0.11) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#f6e05e",
-            "badge_bg": "rgba(238, 216, 21, 0.14)",
-            "badge_txt": "#faec94",
-        },
-        "slate": {
-            "border": "rgba(148, 163, 184, 0.32)",
-            "bg": "linear-gradient(145deg, rgba(148,163,184,0.08) 0%, rgba(16,25,52,0.88) 78%)",
-            "val": "#e2e8f0",
-            "badge_bg": "rgba(148, 163, 184, 0.14)",
-            "badge_txt": "#cbd5e1",
-        },
-    }
-    p = palettes.get(accent, palettes["cyan"])
-    val_size = "1.46rem" if len(value) > 15 else "1.68rem"
-    title_attr = f' title="{html.escape(tooltip)}"' if tooltip else ""
-
-    card_html = (
-        f'<div{title_attr} style="background:{p["bg"]};border:1px solid {p["border"]};'
-        f'border-radius:12px;padding:14px 16px;height:118px;display:flex;'
-        f'flex-direction:column;justify-content:space-between;box-sizing:border-box;">'
-        f'<div style="color:#a9bdd6;font-size:0.74rem;font-weight:700;'
-        f'letter-spacing:0.04em;text-transform:uppercase;">{html.escape(title)}</div>'
-        f'<div style="color:{p["val"]};font-size:{val_size};font-weight:800;'
-        f'line-height:1.18;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
-        f"{html.escape(value)}</div>"
-        f'<div><span style="display:inline-block;background:{p["badge_bg"]};'
-        f'color:{p["badge_txt"]};font-size:0.75rem;font-weight:700;'
-        f'padding:3px 9px;border-radius:999px;max-width:100%;white-space:nowrap;'
-        f'overflow:hidden;text-overflow:ellipsis;">{html.escape(badge)}</span></div>'
-        f"</div>"
-    )
-    st.markdown(card_html, unsafe_allow_html=True)
-
-
 def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame]:
     df_bi = fetch_cached_dataframe(BI_SILVER_SQL).copy()
     df_idx = fetch_cached_dataframe(IDX_SILVER_SQL).copy()
@@ -294,12 +216,9 @@ def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame]:
     return df_bi, df_idx
 
 
-def _apply_dark_plotly_style(fig, title: str = "") -> None:
+def _apply_chart_style(fig, title: str = "") -> None:
+    apply_plotly_theme(fig, title=title)
     fig.update_layout(
-        title=title,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(16,25,52,0.35)",
-        font=dict(color="#ecf7ff"),
         margin=dict(l=12, r=18, t=42 if title else 16, b=12),
     )
 
@@ -345,7 +264,7 @@ def _popup_ai_sales_brief(cache_key: str, prompt: str) -> None:
 # ============================================================================
 def render() -> None:
     st.subheader("Kredit Perbankan (BI) & Kesehatan Keuangan Perusahaan (IDX)")
-    _render_section_subtitle(
+    render_section_subtitle(
         "Penyaluran kredit usaha (BI SEKI) dan kesehatan kas serta utang emiten IDX (disetarakan ke Rupiah).",
         ["BI SEKI", "IDX · Setara IDR"],
     )
@@ -405,14 +324,12 @@ def render() -> None:
             )
             min_kredit_t = MIN_KREDIT_OPTIONS[selected_min_label]
 
-    # Terapkan filter BI SEKI
     df_bi_filt = df_bi.copy()
     if selected_segmen != "Semua Segmen":
         df_bi_filt = df_bi_filt[df_bi_filt["segmen_kredit"] == selected_segmen]
     if selected_bank != "Semua Bank (1–5)":
         df_bi_filt = df_bi_filt[df_bi_filt["kelompok_bank_clean"] == selected_bank]
 
-    # Terapkan filter IDX
     df_idx_filt = df_idx.copy()
     if selected_sektor != "Semua":
         df_idx_filt = df_idx_filt[df_idx_filt["sektor_nama"] == selected_sektor]
@@ -491,7 +408,7 @@ def render() -> None:
 
     k1, k2, k3, k4 = st.columns(4, gap="medium")
     with k1:
-        _render_kpi_card(
+        render_kpi_card(
             f"Total Kredit ({periode_label})",
             format_rp_triliun(cur_kredit_t),
             f"{format_pct(yoy_kredit_pct)} YoY" if yoy_kredit_pct is not None else "YoY N/A",
@@ -499,7 +416,7 @@ def render() -> None:
             tooltip="Total pinjaman perbankan nasional (BI SEKI). Angka YoY menunjukkan pertumbuhan dibanding bulan yang sama tahun sebelumnya.",
         )
     with k2:
-        _render_kpi_card(
+        render_kpi_card(
             "Sektor Tumbuh Tercepat",
             hot_sector_name,
             hot_sector_delta,
@@ -507,7 +424,7 @@ def render() -> None:
             tooltip=f"Sektor usaha skala besar (KBLI Bank Indonesia) dengan lonjakan penyaluran kredit tahunan tertinggi: {hot_sector_full}.",
         )
     with k3:
-        _render_kpi_card(
+        render_kpi_card(
             "Perusahaan Kas Naik >10%",
             f"{emiten_cash_up:,} / {total_emiten:,}",
             f"{emiten_sehat:,} Kondisi Sehat ({format_id_number(sehat_pct, 0)}%)",
@@ -515,7 +432,7 @@ def render() -> None:
             tooltip="Perusahaan terbuka (IDX) dengan kenaikan kas >10% dibanding laporan sebelumnya, indikasi kesiapan anggaran ekspansi.",
         )
     with k4:
-        _render_kpi_card(
+        render_kpi_card(
             "Peringatan Modal Minus",
             f"{emiten_defisiensi:,} Perusahaan",
             "Utang > Aset (Risiko Tinggi)" if emiten_defisiensi > 0 else "Tidak Ada Modal Minus",
@@ -530,6 +447,7 @@ def render() -> None:
     # ------------------------------------------------------------------------
     bi_left, bi_right = st.columns([1.2, 1.0])
     top5_kbli_for_ai = kbli_valid.head(5).copy() if not kbli_valid.empty else pd.DataFrame()
+    light = is_light_mode()
 
     with bi_left:
         if df_bi_filt.empty:
@@ -543,6 +461,9 @@ def render() -> None:
             )
             trend_df["kredit_triliun_rp"] = trend_df["nilai_kredit_miliar_rp"] / 1000.0
 
+            line_col = "#0284c7" if light else "#37f3ff"
+            fill_col = "rgba(2, 132, 199, 0.14)" if light else "rgba(55, 243, 255, 0.14)"
+
             fig_trend = px.area(
                 trend_df,
                 x="periode_date",
@@ -554,12 +475,12 @@ def render() -> None:
                 },
             )
             fig_trend.update_traces(
-                line=dict(color="#37f3ff", width=2.8),
-                fillcolor="rgba(55, 243, 255, 0.14)",
-                marker=dict(size=6, color="#37f3ff"),
+                line=dict(color=line_col, width=2.8),
+                fillcolor=fill_col,
+                marker=dict(size=6, color=line_col),
                 hovertemplate="<b>%{x|%b %Y}</b><br>Total Kredit: Rp %{y:,.2f} T<extra></extra>",
             )
-            _apply_dark_plotly_style(
+            _apply_chart_style(
                 fig_trend,
                 title=f"Tren Kredit Bulanan (20 Bulan Terakhir) — {selected_segmen}",
             )
@@ -605,7 +526,7 @@ def render() -> None:
                     "Nilai Kredit: Rp %{customdata[1]:,.2f} T<extra></extra>"
                 ),
             )
-            _apply_dark_plotly_style(
+            _apply_chart_style(
                 fig_kbli,
                 title=f"Top 5 Sektor Usaha Tumbuh Tercepat (% YoY, {periode_label})",
             )
