@@ -3,15 +3,19 @@ import time
 
 import streamlit as st
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 FALLBACK_GEMINI_MODELS = (
+    "gemini-3.5-flash",
     "gemini-3.8-flash",
     "gemini-3.7-flash",
-    "gemini-3.5-flash",
 )
-RETRY_DELAYS_SEC = (1.5,)
+REQUEST_TIMEOUT_MS = 25_000  # Maksimal 25 detik per model sebelum pindah fallback
+
+_UNAVAILABLE_MODELS: set[str] = set()
+_NO_THINKING_UNSUPPORTED: set[str] = set()
+_LAST_WORKING_MODEL: str | None = None
 
 
 def _get_config_value(key: str) -> str | None:
@@ -36,23 +40,95 @@ def get_default_gemini_model() -> str:
     return _get_config_value("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
 
 
-def _extract_error_code(exc: errors.APIError) -> int | None:
+@st.cache_resource(show_spinner=False)
+def _get_genai_client(api_key: str) -> genai.Client:
+    """Simpan instance genai.Client dengan timeout ketat & tanpa retry diam-diam."""
+    http_kwargs: dict = {"timeout": REQUEST_TIMEOUT_MS}
+    if hasattr(types, "HttpRetryOptions"):
+        http_kwargs["retry_options"] = types.HttpRetryOptions(attempts=1)
+    try:
+        return genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(**http_kwargs),
+        )
+    except Exception:
+        return genai.Client(api_key=api_key)
+
+
+def _extract_error_code(exc: Exception) -> int | None:
     """Ambil kode HTTP error secara aman dari objek exception maupun teks pesan."""
     code = getattr(exc, "code", None)
     if isinstance(code, int):
         return code
     msg = str(exc)
-    for candidate_code in (503, 429, 404):
+    for candidate_code in (503, 429, 404, 400, 504):
         if str(candidate_code) in msg:
             return candidate_code
     return None
 
 
+def _build_generation_config(
+    disable_thinking: bool,
+    max_output_tokens: int = 1200,
+    response_mime_type: str | None = None,
+) -> types.GenerateContentConfig:
+    """Konfigurasi ringkas agar respons cepat tanpa penalaran berlebih."""
+    kwargs: dict = {
+        "temperature": 0.25,
+        "max_output_tokens": max_output_tokens,
+    }
+    if response_mime_type:
+        kwargs["response_mime_type"] = response_mime_type
+    if disable_thinking and hasattr(types, "ThinkingConfig"):
+        kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    return types.GenerateContentConfig(**kwargs)
+
+
+def _call_model_fast(
+    client: genai.Client,
+    model_name: str,
+    prompt: str,
+    max_output_tokens: int = 1200,
+    response_mime_type: str | None = None,
+) -> str:
+    """Panggil model dengan thinking_budget=0; otomatis fallback jika parameter ditolak."""
+    use_no_thinking = model_name not in _NO_THINKING_UNSUPPORTED
+    try:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=_build_generation_config(
+                disable_thinking=use_no_thinking,
+                max_output_tokens=max_output_tokens,
+                response_mime_type=response_mime_type,
+            ),
+        )
+        return (response.text or "").strip()
+    except errors.APIError as exc:
+        if use_no_thinking and _extract_error_code(exc) == 400:
+            _NO_THINKING_UNSUPPORTED.add(model_name)
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=_build_generation_config(
+                    disable_thinking=False,
+                    max_output_tokens=max_output_tokens,
+                    response_mime_type=response_mime_type,
+                ),
+            )
+            return (response.text or "").strip()
+        raise
+
+
 def generate_ai_summary(
     prompt: str,
     model: str | None = None,
+    max_output_tokens: int = 1200,
+    response_mime_type: str | None = None,
 ) -> str:
-    """Panggil Gemini secara on-demand dengan fallback model dan retry singkat."""
+    """Panggil Gemini secara on-demand dengan timeout ketat dan auto-fallback antar model."""
+    global _LAST_WORKING_MODEL
+
     api_key = get_gemini_api_key()
     if not api_key:
         raise RuntimeError(
@@ -60,48 +136,62 @@ def generate_ai_summary(
         )
 
     primary_model = (model or get_default_gemini_model()).strip()
-    active_models = list(dict.fromkeys([primary_model, *FALLBACK_GEMINI_MODELS]))
+    ordered_candidates: list[str] = []
+    if model is None and _LAST_WORKING_MODEL:
+        ordered_candidates.append(_LAST_WORKING_MODEL)
+    ordered_candidates.extend([primary_model, *FALLBACK_GEMINI_MODELS])
 
-    client = genai.Client(api_key=api_key)
+    active_models = [
+        m for m in dict.fromkeys(ordered_candidates) if m not in _UNAVAILABLE_MODELS
+    ]
+    if not active_models:
+        _UNAVAILABLE_MODELS.clear()
+        active_models = list(dict.fromkeys([primary_model, *FALLBACK_GEMINI_MODELS]))
+
+    client = _get_genai_client(api_key)
     last_exc: Exception | None = None
     had_transient_error = False
 
-    for round_idx in range(len(RETRY_DELAYS_SEC) + 1):
-        saw_transient_this_round = False
-        next_round_models: list[str] = []
+    for candidate in active_models:
+        t0 = time.perf_counter()
+        try:
+            text = _call_model_fast(
+                client,
+                candidate,
+                prompt,
+                max_output_tokens=max_output_tokens,
+                response_mime_type=response_mime_type,
+            )
+            elapsed = time.perf_counter() - t0
+            print(f"[AI OK] {candidate} selesai dalam {elapsed:.1f} detik")
+            if text:
+                if model is None:
+                    _LAST_WORKING_MODEL = candidate
+                return text
+        except errors.APIError as exc:
+            elapsed = time.perf_counter() - t0
+            code = _extract_error_code(exc)
+            print(f"[AI ERR] {candidate} gagal (HTTP {code}) setelah {elapsed:.1f} detik")
+            last_exc = exc
 
-        for candidate in active_models:
-            try:
-                response = client.models.generate_content(
-                    model=candidate,
-                    contents=prompt,
-                )
-                text = (response.text or "").strip()
-                if text:
-                    return text
-            except errors.APIError as exc:
-                last_exc = exc
-                code = _extract_error_code(exc)
-
-                if code == 404:
-                    # Model tidak tersedia, lewati dan jangan ulangi di putaran berikutnya
-                    continue
-                if code in (429, 503):
-                    saw_transient_this_round = True
-                    had_transient_error = True
-                    next_round_models.append(candidate)
-                    continue
-                raise
-
-        if saw_transient_this_round and next_round_models and round_idx < len(RETRY_DELAYS_SEC):
-            active_models = next_round_models
-            time.sleep(RETRY_DELAYS_SEC[round_idx])
+            if code == 404:
+                _UNAVAILABLE_MODELS.add(candidate)
+                continue
+            if code in (429, 503, 504):
+                had_transient_error = True
+                continue
+            raise
+        except Exception as exc:
+            # Tangkap timeout / gangguan jaringan agar langsung pindah ke model cadangan
+            elapsed = time.perf_counter() - t0
+            print(f"[AI TIMEOUT/NET] {candidate} gagal setelah {elapsed:.1f} detik: {exc}")
+            last_exc = exc
+            had_transient_error = True
             continue
-        break
 
     if had_transient_error:
         raise RuntimeError(
-            "Server AI Gemini sedang mengalami antrean padat sementara. "
+            "Server AI Gemini sedang lambat/padat di semua model cadangan. "
             "Tunggu beberapa detik lalu klik tombol Generate lagi."
         ) from last_exc
 

@@ -1,3 +1,5 @@
+import html
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -127,6 +129,21 @@ IDX_FALLBACK_SQL = r"""
     FROM base
 """
 
+MONTH_ID = {
+    1: "Jan",
+    2: "Feb",
+    3: "Mar",
+    4: "Apr",
+    5: "Mei",
+    6: "Jun",
+    7: "Jul",
+    8: "Ags",
+    9: "Sep",
+    10: "Okt",
+    11: "Nov",
+    12: "Des",
+}
+
 MIN_KREDIT_OPTIONS = {
     "> Rp 50 T": 50.0,
     "> Rp 10 T": 10.0,
@@ -147,6 +164,96 @@ HEALTH_BADGE_MAP = {
 def _silver_view_exists(view_name: str) -> bool:
     df_check = fetch_cached_dataframe(VIEW_CHECK_SQL, params={"view_name": view_name})
     return not df_check.empty
+
+
+def _fmt_month_id(dt: pd.Timestamp | None) -> str:
+    if pd.isna(dt):
+        return "-"
+    return f"{MONTH_ID.get(dt.month, dt.strftime('%b'))} {dt.year}"
+
+
+def _render_section_subtitle(description: str, tags: list[str]) -> None:
+    chips_html = "".join(
+        '<span style="display:inline-block;background:rgba(55,243,255,0.10);'
+        'border:1px solid rgba(55,243,255,0.28);color:#8ef7ff;font-size:0.72rem;'
+        'font-weight:700;padding:2px 9px;border-radius:999px;margin-right:6px;">'
+        f"{html.escape(tag)}</span>"
+        for tag in tags
+    )
+    block_html = (
+        '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;'
+        'margin:-4px 0 14px 0;">'
+        f'<span style="color:#cbd5e1;font-size:0.90rem;line-height:1.4;">{html.escape(description)}</span>'
+        f"<div>{chips_html}</div>"
+        "</div>"
+    )
+    st.markdown(block_html, unsafe_allow_html=True)
+
+
+def _render_kpi_card(
+    title: str,
+    value: str,
+    badge: str,
+    accent: str = "cyan",
+    tooltip: str = "",
+) -> None:
+    palettes = {
+        "cyan": {
+            "border": "rgba(55, 243, 255, 0.40)",
+            "bg": "linear-gradient(145deg, rgba(55,243,255,0.11) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#67f5ff",
+            "badge_bg": "rgba(55, 243, 255, 0.14)",
+            "badge_txt": "#8ef7ff",
+        },
+        "green": {
+            "border": "rgba(22, 184, 135, 0.45)",
+            "bg": "linear-gradient(145deg, rgba(22,184,135,0.13) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#34e8b4",
+            "badge_bg": "rgba(22, 184, 135, 0.16)",
+            "badge_txt": "#6ef3cb",
+        },
+        "red": {
+            "border": "rgba(239, 91, 102, 0.48)",
+            "bg": "linear-gradient(145deg, rgba(239,91,102,0.13) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#ff7b85",
+            "badge_bg": "rgba(239, 91, 102, 0.16)",
+            "badge_txt": "#ffa3aa",
+        },
+        "amber": {
+            "border": "rgba(238, 216, 21, 0.42)",
+            "bg": "linear-gradient(145deg, rgba(238,216,21,0.11) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#f6e05e",
+            "badge_bg": "rgba(238, 216, 21, 0.14)",
+            "badge_txt": "#faec94",
+        },
+        "slate": {
+            "border": "rgba(148, 163, 184, 0.32)",
+            "bg": "linear-gradient(145deg, rgba(148,163,184,0.08) 0%, rgba(16,25,52,0.88) 78%)",
+            "val": "#e2e8f0",
+            "badge_bg": "rgba(148, 163, 184, 0.14)",
+            "badge_txt": "#cbd5e1",
+        },
+    }
+    p = palettes.get(accent, palettes["cyan"])
+    val_size = "1.46rem" if len(value) > 15 else "1.68rem"
+    title_attr = f' title="{html.escape(tooltip)}"' if tooltip else ""
+
+    card_html = (
+        f'<div{title_attr} style="background:{p["bg"]};border:1px solid {p["border"]};'
+        f'border-radius:12px;padding:14px 16px;height:118px;display:flex;'
+        f'flex-direction:column;justify-content:space-between;box-sizing:border-box;">'
+        f'<div style="color:#a9bdd6;font-size:0.74rem;font-weight:700;'
+        f'letter-spacing:0.04em;text-transform:uppercase;">{html.escape(title)}</div>'
+        f'<div style="color:{p["val"]};font-size:{val_size};font-weight:800;'
+        f'line-height:1.18;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+        f"{html.escape(value)}</div>"
+        f'<div><span style="display:inline-block;background:{p["badge_bg"]};'
+        f'color:{p["badge_txt"]};font-size:0.75rem;font-weight:700;'
+        f'padding:3px 9px;border-radius:999px;max-width:100%;white-space:nowrap;'
+        f'overflow:hidden;text-overflow:ellipsis;">{html.escape(badge)}</span></div>'
+        f"</div>"
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
 
 
 def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -228,7 +335,7 @@ def _popup_ai_sales_brief(cache_key: str, prompt: str) -> None:
             data=brief_text,
             file_name="ai_sales_brief_kredit_bi_idx.md",
             mime="text/markdown",
-            use_container_width=True,
+            width="stretch",
             key=f"dl_{cache_key}",
         )
 
@@ -238,10 +345,9 @@ def _popup_ai_sales_brief(cache_key: str, prompt: str) -> None:
 # ============================================================================
 def render() -> None:
     st.subheader("Kredit Perbankan (BI) & Kesehatan Keuangan Perusahaan (IDX)")
-    st.caption(
-        "Pantau sektor usaha yang sedang banyak menerima pinjaman bank untuk ekspansi, "
-        "sekaligus saring perusahaan terbuka dengan cadangan uang tunai kuat dan utang terkendali "
-        "(seluruh laporan mata uang USD otomatis disetarakan ke Rupiah)."
+    _render_section_subtitle(
+        "Penyaluran kredit usaha (BI SEKI) dan kesehatan kas serta utang emiten IDX (disetarakan ke Rupiah).",
+        ["BI SEKI", "IDX · Setara IDR"],
     )
 
     try:
@@ -255,48 +361,49 @@ def render() -> None:
         return
 
     # ------------------------------------------------------------------------
-    # 1. BARIS 4 FILTER DROPDOWN (SESUAI WIREFRAME CANVA)
+    # 1. BARIS 4 FILTER DROPDOWN DALAM FILTER BAR TERBINGKAI
     # ------------------------------------------------------------------------
-    f_col1, f_col2, f_col3, f_col4 = st.columns(4)
+    with st.container(border=True):
+        f_col1, f_col2, f_col3, f_col4 = st.columns(4, gap="medium")
 
-    with f_col1:
-        selected_segmen = st.selectbox(
-            "Segmen Kredit (BI)",
-            ["Lapangan Usaha (B2B)", "Konsumsi Rumah Tangga", "Semua Segmen"],
-            index=0,
-            help="Lapangan Usaha (B2B) = pinjaman untuk modal kerja & ekspansi bisnis. Konsumsi = pinjaman perorangan seperti KPR/kartu kredit.",
-            key="bi_idx_segmen",
-        )
+        with f_col1:
+            selected_segmen = st.selectbox(
+                "Segmen Kredit (BI)",
+                ["Lapangan Usaha (B2B)", "Konsumsi Rumah Tangga", "Semua Segmen"],
+                index=0,
+                help="Lapangan Usaha (B2B) = pinjaman untuk modal kerja & ekspansi bisnis. Konsumsi = pinjaman perorangan seperti KPR/kartu kredit.",
+                key="bi_idx_segmen",
+            )
 
-    bank_list = sorted(df_bi["kelompok_bank_clean"].dropna().unique().tolist()) if not df_bi.empty else []
-    with f_col2:
-        selected_bank = st.selectbox(
-            "Kelompok Bank (BI)",
-            ["Semua Bank (1–5)"] + bank_list,
-            index=0,
-            help="Filter berdasarkan kelompok bank penyalur kredit pada statistik Bank Indonesia (SEKI).",
-            key="bi_idx_bank",
-        )
+        bank_list = sorted(df_bi["kelompok_bank_clean"].dropna().unique().tolist()) if not df_bi.empty else []
+        with f_col2:
+            selected_bank = st.selectbox(
+                "Kelompok Bank (BI)",
+                ["Semua Bank (1–5)"] + bank_list,
+                index=0,
+                help="Filter berdasarkan kelompok bank penyalur kredit pada statistik Bank Indonesia (SEKI).",
+                key="bi_idx_bank",
+            )
 
-    sektor_list = sorted(df_idx["sektor_nama"].dropna().unique().tolist()) if not df_idx.empty else []
-    with f_col3:
-        selected_sektor = st.selectbox(
-            "Sektor Usaha (IDX)",
-            ["Semua"] + sektor_list,
-            index=0,
-            help="Filter daftar perusahaan terbuka di Bursa Efek Indonesia (IDX) berdasarkan sektor usahanya.",
-            key="bi_idx_sektor",
-        )
+        sektor_list = sorted(df_idx["sektor_nama"].dropna().unique().tolist()) if not df_idx.empty else []
+        with f_col3:
+            selected_sektor = st.selectbox(
+                "Sektor Usaha (IDX)",
+                ["Semua"] + sektor_list,
+                index=0,
+                help="Filter daftar perusahaan terbuka di Bursa Efek Indonesia (IDX) berdasarkan sektor usahanya.",
+                key="bi_idx_sektor",
+            )
 
-    with f_col4:
-        selected_min_label = st.selectbox(
-            "Min. Nilai Kredit Sektor",
-            list(MIN_KREDIT_OPTIONS.keys()),
-            index=0,
-            help="Sektor dengan nilai kredit masih kecil disembunyikan agar persentase pertumbuhan tidak menipu (menghindari small-base effect pada klasifikasi KBLI).",
-            key="bi_idx_min_kredit",
-        )
-        min_kredit_t = MIN_KREDIT_OPTIONS[selected_min_label]
+        with f_col4:
+            selected_min_label = st.selectbox(
+                "Min. Nilai Kredit Sektor",
+                list(MIN_KREDIT_OPTIONS.keys()),
+                index=0,
+                help="Sektor dengan nilai kredit masih kecil disembunyikan agar persentase pertumbuhan tidak menipu (menghindari small-base effect pada klasifikasi KBLI).",
+                key="bi_idx_min_kredit",
+            )
+            min_kredit_t = MIN_KREDIT_OPTIONS[selected_min_label]
 
     # Terapkan filter BI SEKI
     df_bi_filt = df_bi.copy()
@@ -311,11 +418,11 @@ def render() -> None:
         df_idx_filt = df_idx_filt[df_idx_filt["sektor_nama"] == selected_sektor]
 
     # ------------------------------------------------------------------------
-    # 2. HITUNG AGREGASI SEKTOR USAHA & KPI (SESUAI WIREFRAME CANVA)
+    # 2. HITUNG AGREGASI SEKTOR USAHA & 4 KARTU KPI BERWARNA
     # ------------------------------------------------------------------------
     latest_dt = df_bi_filt["periode_date"].max() if not df_bi_filt.empty else pd.NaT
     py_dt = latest_dt - pd.DateOffset(years=1) if pd.notna(latest_dt) else pd.NaT
-    periode_label = latest_dt.strftime("%b %Y") if pd.notna(latest_dt) else "-"
+    periode_label = _fmt_month_id(latest_dt)
 
     cur_kredit_t = None
     yoy_kredit_pct = None
@@ -356,15 +463,16 @@ def render() -> None:
             .reset_index(drop=True)
         )
 
-    # Sektor tumbuh tercepat (skala besar >= Rp 50 T, atau top 1 dari filter aktif jika lebih ketat)
     hot_sector_name = "-"
+    hot_sector_full = "-"
     hot_sector_delta = "Data tidak tersedia"
     if not kbli_valid.empty:
         hot_pool = kbli_valid[kbli_valid["kredit_triliun_rp"] >= max(50.0, min_kredit_t)]
         hot_row = hot_pool.iloc[0] if not hot_pool.empty else kbli_valid.iloc[0]
-        hot_sector_name = str(hot_row["sektor_kbli"])
-        if len(hot_sector_name) > 22:
-            hot_sector_name = hot_sector_name[:20] + "…"
+        hot_sector_full = str(hot_row["sektor_kbli"])
+        hot_sector_name = (
+            hot_sector_full[:18].rstrip() + "…" if len(hot_sector_full) > 20 else hot_sector_full
+        )
         hot_sector_delta = (
             f"{format_rp_triliun(hot_row['kredit_triliun_rp'])} "
             f"({format_pct(hot_row['yoy_growth_pct'])} YoY)"
@@ -381,43 +489,45 @@ def render() -> None:
     ) if total_emiten else 0
     sehat_pct = (emiten_sehat / total_emiten * 100.0) if total_emiten else 0.0
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric(
-        f"Total Kredit ({periode_label})",
-        format_rp_triliun(cur_kredit_t),
-        delta=f"{format_pct(yoy_kredit_pct)} YoY" if yoy_kredit_pct is not None else "YoY N/A",
-        help="Total pinjaman perbankan nasional (BI SEKI). Angka YoY menunjukkan pertumbuhan dibanding bulan yang sama tahun sebelumnya.",
-    )
-    k2.metric(
-        "Sektor Tumbuh Tercepat",
-        hot_sector_name,
-        delta=hot_sector_delta,
-        help="Sektor usaha skala besar (klasifikasi KBLI Bank Indonesia) dengan lonjakan penyaluran kredit tahunan (YoY) tertinggi.",
-    )
-    k3.metric(
-        "Perusahaan Kas Naik >10%",
-        f"{emiten_cash_up:,} / {total_emiten:,}",
-        delta=f"{emiten_sehat:,} Kondisi Sehat ({format_id_number(sehat_pct, 0)}%)",
-        delta_color="off",
-        help="Perusahaan terbuka (IDX) dengan kenaikan kas >10% dibanding laporan sebelumnya — indikasi kuat kesiapan anggaran ekspansi.",
-    )
-    k4.metric(
-        "Peringatan Modal Minus",
-        f"{emiten_defisiensi:,} Perusahaan",
-        delta="Utang > Aset (Risiko Tinggi)",
-        delta_color="inverse" if emiten_defisiensi > 0 else "off",
-        help="Perusahaan dengan total utang lebih besar dari seluruh asetnya (Defisiensi Modal / Ekuitas ≤ 0). Perlu kehati-hatian tinggi saat menawarkan kontrak.",
-    )
+    k1, k2, k3, k4 = st.columns(4, gap="medium")
+    with k1:
+        _render_kpi_card(
+            f"Total Kredit ({periode_label})",
+            format_rp_triliun(cur_kredit_t),
+            f"{format_pct(yoy_kredit_pct)} YoY" if yoy_kredit_pct is not None else "YoY N/A",
+            accent="cyan" if (yoy_kredit_pct is None or yoy_kredit_pct >= 0) else "amber",
+            tooltip="Total pinjaman perbankan nasional (BI SEKI). Angka YoY menunjukkan pertumbuhan dibanding bulan yang sama tahun sebelumnya.",
+        )
+    with k2:
+        _render_kpi_card(
+            "Sektor Tumbuh Tercepat",
+            hot_sector_name,
+            hot_sector_delta,
+            accent="green" if hot_sector_name != "-" else "slate",
+            tooltip=f"Sektor usaha skala besar (KBLI Bank Indonesia) dengan lonjakan penyaluran kredit tahunan tertinggi: {hot_sector_full}.",
+        )
+    with k3:
+        _render_kpi_card(
+            "Perusahaan Kas Naik >10%",
+            f"{emiten_cash_up:,} / {total_emiten:,}",
+            f"{emiten_sehat:,} Kondisi Sehat ({format_id_number(sehat_pct, 0)}%)",
+            accent="green" if total_emiten > 0 else "slate",
+            tooltip="Perusahaan terbuka (IDX) dengan kenaikan kas >10% dibanding laporan sebelumnya, indikasi kesiapan anggaran ekspansi.",
+        )
+    with k4:
+        _render_kpi_card(
+            "Peringatan Modal Minus",
+            f"{emiten_defisiensi:,} Perusahaan",
+            "Utang > Aset (Risiko Tinggi)" if emiten_defisiensi > 0 else "Tidak Ada Modal Minus",
+            accent="red" if emiten_defisiensi > 0 else "green",
+            tooltip="Perusahaan dengan total utang lebih besar dari seluruh asetnya (Defisiensi Modal / Ekuitas <= 0). Perlu kehati-hatian tinggi saat menawarkan kontrak.",
+        )
 
     st.divider()
 
     # ------------------------------------------------------------------------
     # 3. GRAFIK BI SEKI BERDAMPINGAN
     # ------------------------------------------------------------------------
-    st.caption(
-        "💡 *Panduan baca: Tren grafik kiri yang menanjak menunjukkan bank sedang aktif menyalurkan pembiayaan, "
-        "sedangkan grafik kanan menunjukkan sektor usaha mana yang paling cepat menyerap kredit tersebut.*"
-    )
     bi_left, bi_right = st.columns([1.2, 1.0])
     top5_kbli_for_ai = kbli_valid.head(5).copy() if not kbli_valid.empty else pd.DataFrame()
 
@@ -454,7 +564,7 @@ def render() -> None:
                 title=f"Tren Kredit Bulanan (20 Bulan Terakhir) — {selected_segmen}",
             )
             fig_trend.update_layout(hovermode="x unified")
-            st.plotly_chart(fig_trend, use_container_width=True, key="bi_idx_trend_chart")
+            st.plotly_chart(fig_trend, width="stretch", key="bi_idx_trend_chart")
 
     with bi_right:
         if kbli_valid.empty:
@@ -499,13 +609,15 @@ def render() -> None:
                 fig_kbli,
                 title=f"Top 5 Sektor Usaha Tumbuh Tercepat (% YoY, {periode_label})",
             )
+            max_yoy = float(top5_plot["yoy_growth_pct"].max())
+            x_upper = max_yoy * 1.48 if max_yoy > 0 else 10.0
             fig_kbli.update_layout(
-                xaxis_title="Pertumbuhan Tahunan / YoY (%)",
+                xaxis=dict(title="Pertumbuhan Tahunan / YoY (%)", range=[0, x_upper]),
                 yaxis_title="",
                 coloraxis_showscale=False,
-                margin=dict(l=10, r=105, t=42, b=12),
+                margin=dict(l=10, r=18, t=42, b=12),
             )
-            st.plotly_chart(fig_kbli, use_container_width=True, key="bi_idx_top5_kbli")
+            st.plotly_chart(fig_kbli, width="stretch", key="bi_idx_top5_kbli")
             if (top5_plot["kredit_triliun_rp"] < 10.0).any():
                 st.caption(
                     "* Sektor dengan nilai kredit masih kecil (< Rp 10 T), sehingga persentase pertumbuhan bisa tampak jauh lebih tinggi."
@@ -516,11 +628,6 @@ def render() -> None:
     # ------------------------------------------------------------------------
     # 4. BARIS KONTROL SEJAJAR: SEARCH + STATUS CHIPS + TOMBOL AI SALES BRIEF
     # ------------------------------------------------------------------------
-    st.caption(
-        "💡 *Panduan baca: Semakin hijau statusnya dan semakin besar uang tunainya, "
-        "semakin aman perusahaan ini dijadikan prioritas penawaran.*"
-    )
-
     lbl_all = f"Semua ({total_emiten})"
     lbl_sehat = f"Sehat ({emiten_sehat})"
     lbl_high = f"Utang Tinggi ({emiten_high_lev})"
@@ -551,7 +658,7 @@ def render() -> None:
         ai_clicked = st.button(
             "✨ Generate AI Sales Brief",
             type="primary",
-            use_container_width=True,
+            width="stretch",
             help="Merangkum data kredit BI & keuangan perusahaan IDX secara dinamis sesuai 4 filter yang sedang aktif di atas.",
             key="bi_idx_btn_ai",
         )
@@ -584,7 +691,6 @@ def render() -> None:
             else "- Tidak ada perusahaan berstatus Sehat dengan kenaikan kas > 10% pada filter ini."
         )
 
-        # Siapkan Top 5 perusahaan berisiko tinggi (Utang Tinggi & Modal Minus) agar mitigasi konkret
         df_risky = (
             df_idx_filt[
                 df_idx_filt["financial_health_flag"].isin(
@@ -703,7 +809,7 @@ Susun output dalam PERSIS 3 bagian berikut:
         st.dataframe(
             display_df,
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             height=430,
             column_config={
                 "Uang Tunai (Rp T)": st.column_config.NumberColumn(
