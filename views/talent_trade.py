@@ -4,7 +4,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
-from utils.ui import render_page_header
+from utils.ui import apply_plotly_theme, is_light_mode, render_page_header
 from utils.db import fetch_cached_dataframe
 
 
@@ -20,85 +20,166 @@ COLORS = {
     "gray": "#718096",
 }
 
-st.markdown(
-    """
-    <style>
-    .block-container {
-        max-width: 100%;
-        padding-top: 1.2rem;
-        padding-bottom: 2rem;
+# Tinggi seragam untuk semua tabel (header + 5 baris) agar ketiga kolom sejajar.
+TABLE_HEIGHT = 213
+
+# Coba-coba: True = kartu KPI diberi strip warna tipis di sisi kiri
+# (biru = Job Portals, cyan = Career Pages, ungu = Perdagangan).
+KPI_ACCENT = False
+
+
+def get_theme():
+    """Palet warna halaman ini, mengikuti Dark / Warm Light Mode dari utils.ui."""
+    if is_light_mode():
+        return {
+            # Kartu KPI netral
+            "card_bg": "linear-gradient(145deg,#e4ddd2 0%,#efeae1 100%)",
+            "card_border": "#a89c8a",
+            "card_shadow": "0 1px 4px rgba(52,47,42,.08)",
+            "label": "#595248",
+            "value": "#342f2a",
+            "note": "#595248",
+            # Kartu KPI surplus (hijau) / defisit (merah)
+            # Light mode: kartu neraca dibuat netral seperti kartu lain
+            # (tanda +/- dan keterangan Surplus/Defisit sudah cukup jelas).
+            "pos_bg": "linear-gradient(145deg,#e4ddd2 0%,#efeae1 100%)",
+            "pos_border": "#a89c8a",
+            "pos_shadow": "0 1px 4px rgba(52,47,42,.08)",
+            "pos_value": "#342f2a",
+            "neg_bg": "linear-gradient(145deg,#e4ddd2 0%,#efeae1 100%)",
+            "neg_border": "#a89c8a",
+            "neg_shadow": "0 1px 4px rgba(52,47,42,.08)",
+            "neg_value": "#342f2a",
+            # Header sub-tab netral (tanpa warna aksen)
+            "sub_bg": "linear-gradient(145deg,#e4ddd2 0%,#efeae1 100%)",
+            "sub_border": "#a89c8a",
+            "sub_text": "#342f2a",
+            "sub_shadow": "0 1px 4px rgba(52,47,42,.08)",
+            # Ikon panah dropdown
+            "dropdown_icon": "#1f1b17",
+            # Teks & tabel
+            "caption": "#595248",
+            "panel_title": "#342f2a",
+            "table_border": "#a89c8a",
+            "chart_border": "rgba(168,156,138,.55)",
+            "chart_grid": "rgba(52,47,42,.22)",
+            "chart_template": "plotly_white",
+        }
+    return {
+        "card_bg": "linear-gradient(145deg,#17243a 0%,#101a2b 100%)",
+        "card_border": "rgba(125,155,195,.30)",
+        "card_shadow": "0 3px 12px rgba(0,0,0,.18)",
+        "label": "#aab8cc",
+        "value": "#f4f7fb",
+        "note": "#aab8cc",
+        # Kartu neraca netral, seragam dengan Light mode.
+        "pos_bg": "linear-gradient(145deg,#17243a 0%,#101a2b 100%)",
+        "pos_border": "rgba(125,155,195,.30)",
+        "pos_shadow": "0 3px 12px rgba(0,0,0,.18)",
+        "pos_value": "#f4f7fb",
+        "neg_bg": "linear-gradient(145deg,#17243a 0%,#101a2b 100%)",
+        "neg_border": "rgba(125,155,195,.30)",
+        "neg_shadow": "0 3px 12px rgba(0,0,0,.18)",
+        "neg_value": "#f4f7fb",
+        "sub_bg": "linear-gradient(135deg,#302b5f 0%,#25234d 100%)",
+        "sub_border": "rgba(139,124,246,.42)",
+        "sub_text": "#f7f6ff",
+        "sub_shadow": "0 3px 10px rgba(0,0,0,.18)",
+        "caption": "#9aa9bd",
+        "panel_title": "#ecf7ff",
+        "table_border": "rgba(130,150,180,.18)",
+        "chart_border": "rgba(125,155,195,.22)",
+        "chart_grid": "rgba(157,168,191,.30)",
+        "chart_template": "plotly_dark",
+        "dropdown_icon": "#ecf7ff",
     }
-    .metric-card {
-        background: linear-gradient(145deg, #111b2d 0%, #0c1525 100%);
-        border: 1px solid rgba(125, 145, 175, .24);
-        border-radius: 10px;
-        padding: 12px 11px 11px 11px;
-        min-height: 108px;
-        height: 100%;
-        margin: 0 0 8px 0;
-        box-shadow: 0 3px 12px rgba(0, 0, 0, .12);
-        box-sizing: border-box;
-    }
-    .metric-label {
-        color: #9eacc2;
-        font-size: 10px;
-        font-weight: 750;
-        letter-spacing: .35px;
-        text-transform: uppercase;
-        min-height: 25px;
-        line-height: 1.25;
-        margin-bottom: 5px;
-    }
-    .metric-value {
-        color: #f4f7fb;
-        font-size: clamp(27px, 2.15vw, 36px);
-        font-weight: 800;
-        line-height: 1.08;
-        overflow-wrap: anywhere;
-    }
-    .metric-help {
-        color: #a8b4c7;
-        font-size: 10px;
-        line-height: 1.25;
-        margin-top: 6px;
-    }
-    .subtab-header {
-        background: linear-gradient(135deg, #302b5f 0%, #25234d 100%);
-        border: 1px solid rgba(139, 124, 246, .35);
-        border-radius: 9px;
-        color: #f5f3ff;
-        font-size: 14px;
-        font-weight: 750;
-        text-align: center;
-        padding: 11px 8px;
-        min-height: 43px;
-        margin: 0 0 13px 0;
-        box-shadow: 0 3px 10px rgba(0, 0, 0, .16);
-    }
-    .panel-title {
-        font-size: 15px;
-        font-weight: 700;
-        margin: 12px 0 7px 0;
-        min-height: 23px;
-    }
-    .module-caption {
-        color: #9aa9bd;
-        font-size: 12px;
-        min-height: 38px;
-        margin-bottom: 10px;
-    }
-    div[data-testid="stHorizontalBlock"] {
-        align-items: stretch;
-    }
-    div[data-testid="stDataFrame"] {
-        border: 1px solid rgba(130, 150, 180, .18);
-        border-radius: 8px;
-        overflow: hidden;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+
+
+def inject_page_css():
+    """CSS khusus halaman. Dipanggil di render() agar ikut berganti saat tema diubah
+    (CSS di level modul hanya ter-render sekali saat modul pertama kali di-import)."""
+    t = get_theme()
+    dropdown_css = ""
+    if is_light_mode():
+        # Panah hitam buatan sendiri (ikon bawaan pudar di Light mode).
+        chevron = (
+            # Tanda < dan > di-encode agar tidak dibaca sebagai tag HTML oleh Markdown.
+            "url(\"data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+            "viewBox='0 0 24 24' fill='none' stroke='%231f1b17' stroke-width='2.6' "
+            "stroke-linecap='round' stroke-linejoin='round'%3E"
+            "%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\")"
+        )
+        # Ditempel di wadah stSelectbox (pasti ada di semua versi Streamlit).
+        # Kotak kecil berwarna sama dengan dropdown menutupi panah bawaan
+        # yang pudar, lalu panah hitam digambar di atasnya.
+        dropdown_css = f"""
+        [data-testid="stSelectbox"] {{
+            position: relative;
+        }}
+        [data-testid="stSelectbox"]::after {{
+            content: "";
+            position: absolute;
+            right: 7px;
+            bottom: 7px;
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            background-color: #f4f0e8;
+            background-image: {chevron};
+            background-repeat: no-repeat;
+            background-position: center;
+            background-size: 16px 16px;
+            pointer-events: none;
+            z-index: 5;
+        }}
+        """
+    st.markdown(
+        f"""
+        <style>
+        .block-container {{
+            max-width: 100%;
+            padding-top: 3rem;
+            padding-bottom: 2rem;
+        }}
+        .panel-title {{
+            color: {t["panel_title"]};
+            font-size: 15px;
+            font-weight: 700;
+            margin: 12px 0 7px 0;
+            min-height: 23px;
+        }}
+        .module-caption {{
+            color: {t["caption"]};
+            font-size: 12px;
+            min-height: 38px;
+            margin-bottom: 10px;
+        }}
+        div[data-testid="stHorizontalBlock"] {{
+            align-items: stretch;
+        }}
+        div[data-testid="stDataFrame"] {{
+            border: 1px solid {t["table_border"]};
+            border-radius: 8px;
+            overflow: hidden;
+            width: 100% !important;
+            box-sizing: border-box;
+        }}
+        /* Gridline: menimpa warna grid global dari ui.py yang terlalu pudar */
+        .stApp [data-testid="stPlotlyChart"] .gridlayer path {{
+            stroke: {t["chart_grid"]} !important;
+        }}
+        /* Garis pembatas samar di sekeliling setiap grafik */
+        [data-testid="stPlotlyChart"] {{
+            border: 1px solid {t["chart_border"]};
+            border-radius: 10px;
+            overflow: hidden;
+            box-sizing: border-box;
+        }}
+        {dropdown_css}
+        </style>
+        """.replace("\n\n", "\n"),
+        unsafe_allow_html=True,
+    )
 
 
 # =========================================================
@@ -136,61 +217,55 @@ def format_usd_billion(value):
     return f"{value / 1_000_000_000:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
-def metric_card(label, value, note, value_color="#f4f7fb", status=None):
-    """Kartu KPI gelap; status surplus/defisit mendapat aksen seperti Risk Radar."""
+def metric_card(label, value, note, value_color=None, status=None, accent=None):
+    """Kartu KPI adaptif Dark / Light; status surplus/defisit mendapat aksen hijau/merah."""
+    t = get_theme()
     if status == "positive":
-        border_color = "rgba(22,184,135,.62)"
-        glow = "0 0 0 1px rgba(22,184,135,.12), 0 0 18px rgba(22,184,135,.16)"
-        accent_bg = "linear-gradient(145deg,rgba(22,184,135,.13) 0%,rgba(16,26,43,.98) 72%)"
+        accent_bg, border_color, glow = t["pos_bg"], t["pos_border"], t["pos_shadow"]
+        default_value_color = t["pos_value"]
     elif status == "negative":
-        border_color = "rgba(239,91,102,.68)"
-        glow = "0 0 0 1px rgba(239,91,102,.12), 0 0 18px rgba(239,91,102,.16)"
-        accent_bg = "linear-gradient(145deg,rgba(239,91,102,.14) 0%,rgba(16,26,43,.98) 72%)"
+        accent_bg, border_color, glow = t["neg_bg"], t["neg_border"], t["neg_shadow"]
+        default_value_color = t["neg_value"]
     else:
-        border_color = "rgba(125,155,195,.30)"
-        glow = "0 3px 12px rgba(0,0,0,.18)"
-        accent_bg = "linear-gradient(145deg,#17243a 0%,#101a2b 100%)"
-
-    st.markdown(
-        f"""
-        <div style="
-            width:100%; min-height:112px; height:112px; box-sizing:border-box;
-            display:flex; flex-direction:column; justify-content:flex-start;
-            padding:12px 11px 10px; margin:0 0 8px 0; overflow:hidden;
-            background:{accent_bg};
-            border:1px solid {border_color}; border-radius:10px;
-            box-shadow:{glow};
-        ">
-            <div style="color:#aab8cc;font-size:9px;font-weight:800;letter-spacing:.35px;
-                        line-height:1.25;min-height:24px;text-transform:uppercase;">
-                {label}
-            </div>
-            <div style="color:{value_color};font-size:clamp(27px,2.2vw,36px);font-weight:800;
-                        line-height:1.05;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;">
-                {value}
-            </div>
-            <div style="color:#aab8cc;font-size:10px;line-height:1.25;margin-top:6px;
-                        white-space:normal;overflow-wrap:anywhere;">
-                {note}
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+        accent_bg, border_color, glow = t["card_bg"], t["card_border"], t["card_shadow"]
+        default_value_color = t["value"]
+    value_color = value_color or default_value_color
+    left_border = (
+        f"border-left:4px solid {accent};" if (KPI_ACCENT and accent) else ""
     )
+
+    # HTML dirakit tanpa baris kosong/indentasi agar Markdown tidak
+    # menganggapnya sebagai blok kode.
+    card_html = (
+        f'<div style="width:100%;min-height:112px;height:112px;box-sizing:border-box;'
+        f'display:flex;flex-direction:column;justify-content:flex-start;'
+        f'padding:12px 11px 10px;margin:0 0 8px 0;overflow:hidden;'
+        f'background:{accent_bg};border:1px solid {border_color};border-radius:10px;'
+        f'{left_border}box-shadow:{glow};">'
+        f'<div style="color:{t["label"]};font-size:9px;font-weight:800;letter-spacing:.35px;'
+        f'line-height:1.25;min-height:24px;text-transform:uppercase;">{label}</div>'
+        f'<div style="color:{value_color};font-size:clamp(27px,2.2vw,36px);font-weight:800;'
+        f'line-height:1.05;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;">{value}</div>'
+        f'<div style="color:{t["note"]};font-size:10px;line-height:1.25;margin-top:6px;'
+        f'white-space:normal;overflow-wrap:anywhere;">{note}</div>'
+        f'</div>'
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
 
 
 def subtab_header(label):
-    """Penanda sub-tab berwarna ungu gelap, selalu tampil di atas tiap kolom."""
+    """Penanda sub-tab di atas tiap kolom (ungu gelap di Dark, teal lembut di Light)."""
+    t = get_theme()
     st.markdown(
         f"""
         <div style="
             width:100%; box-sizing:border-box; min-height:44px;
             display:flex; align-items:center; justify-content:center;
             padding:10px 8px; margin:0 0 13px 0;
-            color:#f7f6ff; font-size:13px; font-weight:800; text-align:center;
-            background:linear-gradient(135deg,#302b5f 0%,#25234d 100%);
-            border:1px solid rgba(139,124,246,.42); border-radius:9px;
-            box-shadow:0 3px 10px rgba(0,0,0,.18);
+            color:{t["sub_text"]}; font-size:13px; font-weight:800; text-align:center;
+            background:{t["sub_bg"]};
+            border:1px solid {t["sub_border"]}; border-radius:9px;
+            box-shadow:{t["sub_shadow"]};
         ">{label}</div>
         """,
         unsafe_allow_html=True,
@@ -198,13 +273,12 @@ def subtab_header(label):
 
 
 def style_chart(fig, height=250):
+    t = get_theme()
     fig.update_layout(
-        template="plotly_dark",
+        template=t["chart_template"],
         height=height,
         margin=dict(l=8, r=18, t=25, b=8),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#DCE8F7", size=10),
+        font=dict(size=10),
         legend=dict(
             orientation="h",
             yanchor="bottom",
@@ -212,18 +286,24 @@ def style_chart(fig, height=250):
             xanchor="center",
             x=0.5,
             font=dict(size=10),
+            bgcolor="rgba(0,0,0,0)",
         ),
     )
-    fig.update_xaxes(gridcolor="rgba(150,160,180,.15)", zeroline=False)
-    fig.update_yaxes(gridcolor="rgba(150,160,180,.10)", zeroline=False)
+    # Warna font, grid, hover & background disamakan dengan halaman lain.
+    apply_plotly_theme(fig, transparent_plot=True)
+    # Garis bantu putus-putus yang samar di kedua sumbu.
+    grid = dict(showgrid=True, gridcolor=t["chart_grid"], gridwidth=1, griddash="dot", zeroline=False)
+    fig.update_xaxes(**grid)
+    fig.update_yaxes(**grid)
     return fig
 
 
-def show_table(df, height=190):
+def show_table(df, height=TABLE_HEIGHT, column_config=None):
     st.dataframe(
         df,
         hide_index=True,
-        use_container_width=True,
+        column_config=column_config,
+        width="stretch",
         height=height,
     )
 
@@ -317,7 +397,7 @@ def show_talent_trade_ai(cache_key: str, prompt: str):
         data=cached_text,
         file_name="ai_insight_talent_trade.md",
         mime="text/markdown",
-        use_container_width=True,
+        width="stretch",
         key=f"download_talent_trade_{cache_key[:16]}",
     )
 
@@ -327,6 +407,7 @@ def show_talent_trade_ai(cache_key: str, prompt: str):
 # =========================================================
 
 def render():
+    inject_page_css()
     render_page_header(
         "Talent & Trade Activity",
         "Pantau kebutuhan tenaga kerja, aktivitas rekrutmen perusahaan, "
@@ -404,8 +485,6 @@ def render():
             selected_hs = st.selectbox(
                 "Kode HS2", hs_options, key="talent_trade_hs"
             )
-
-    st.divider()
 
     # -----------------------------------------------------
     # TERAPKAN FILTER
@@ -550,11 +629,11 @@ def render():
 
         m1, m2, m3 = st.columns(3, gap="small")
         with m1:
-            metric_card("Total Lowongan", format_int(total_jobs), "Data Job Portals")
+            metric_card("Total Lowongan", format_int(total_jobs), "Data Job Portals", accent=COLORS["blue"])
         with m2:
-            metric_card("Perusahaan Perekrut", format_int(total_companies), "Perusahaan unik")
+            metric_card("Perusahaan Perekrut", format_int(total_companies), "Perusahaan unik", accent=COLORS["blue"])
         with m3:
-            metric_card("Sektor Teratas", format_int(top_sector_count), top_sector or "Belum tersedia")
+            metric_card("Sektor Teratas", format_int(top_sector_count), top_sector or "Belum tersedia", accent=COLORS["blue"])
 
         st.markdown('<div class="panel-title">Distribusi Lowongan per Sektor</div>', unsafe_allow_html=True)
         if not sector_counts.empty:
@@ -570,7 +649,7 @@ def render():
             )
             fig_sector.update_traces(texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False)
             fig_sector.update_layout(showlegend=False, xaxis_title="", yaxis_title="")
-            st.plotly_chart(style_chart(fig_sector, 255), use_container_width=True)
+            st.plotly_chart(style_chart(fig_sector, 255), width="stretch")
         else:
             st.info("Belum ada data distribusi sektor.")
 
@@ -583,7 +662,7 @@ def render():
                 .head(5)
                 .rename(columns={"company": "Perusahaan"})
             )
-            show_table(top_companies, 205)
+            show_table(top_companies)
         else:
             st.info("Tidak ada data perusahaan.")
 
@@ -596,13 +675,12 @@ def render():
 
         m1, m2, m3 = st.columns(3, gap="small")
         with m1:
-            metric_card("Lowongan OPEN", format_int(open_count), "Lowongan aktif")
+            metric_card("Lowongan OPEN", format_int(open_count), "Aktif, tanpa UNKNOWN", accent=COLORS["cyan"])
         with m2:
-            metric_card("Perusahaan Aktif", format_int(active_companies), "Memiliki lowongan OPEN")
+            metric_card("Perusahaan Aktif", format_int(active_companies), "Memiliki lowongan OPEN", accent=COLORS["cyan"])
         with m3:
-            metric_card("Total Data", format_int(total_career), "Semua status")
+            metric_card("Total Data", format_int(total_career), "Semua status", accent=COLORS["cyan"])
 
-        st.caption("Status UNKNOWN tidak dihitung sebagai lowongan aktif.")
         st.markdown('<div class="panel-title">Distribusi Status Lowongan</div>', unsafe_allow_html=True)
 
         if not career_all.empty:
@@ -625,7 +703,7 @@ def render():
                 showlegend=False, xaxis_title="", yaxis_title="",
                 yaxis=dict(categoryorder="array", categoryarray=["UNKNOWN", "CLOSED", "OPEN"]),
             )
-            st.plotly_chart(style_chart(fig_status, 255), use_container_width=True)
+            st.plotly_chart(style_chart(fig_status, 255), width="stretch")
         else:
             st.info("Belum ada data Career Pages.")
 
@@ -648,20 +726,9 @@ def render():
                 .sort_values(f"Lowongan {status_label}", ascending=False)
                 .rename(columns={"company": "Perusahaan"})
             )
-            show_table(
-                status_table,
-                min(205, 48 + len(status_table) * 38)
-            )
+            show_table(status_table)
         else:
-            st.info(
-                f"Tidak ada lowongan berstatus {status_label} "
-                "untuk pilihan perusahaan ini."
-            )
-
-        st.caption(
-            f"Tabel menampilkan perusahaan dengan lowongan berstatus {status_label}. "
-            "Grafik distribusi tetap membandingkan OPEN, CLOSED, dan UNKNOWN."
-        )
+            st.info(f"Tidak ada lowongan {status_label}.")
 
     # 3. TRADE ACTIVITY
     with col_trade:
@@ -673,27 +740,23 @@ def render():
         balance_label = "Surplus" if trade_balance > 0 else (
             "Defisit" if trade_balance < 0 else "Seimbang"
         )
-        balance_color = "#16b887" if trade_balance > 0 else (
-            "#ef5b66" if trade_balance < 0 else "#f4f7fb"
-        )
         m1, m2, m3 = st.columns(3, gap="small")
         with m1:
-            metric_card("Total Perdagangan", format_usd_billion(total_trade), "USD Miliar")
+            metric_card("Total Perdagangan", format_usd_billion(total_trade), "USD Miliar", accent=COLORS["purple"])
         with m2:
-            metric_card("Ekspor", format_usd_billion(export_value), "USD Miliar")
+            metric_card("Ekspor", format_usd_billion(export_value), "USD Miliar", accent=COLORS["purple"])
         with m3:
             metric_card(
                 "Neraca Perdagangan",
                 ("+" if trade_balance > 0 else "") + format_usd_billion(trade_balance),
                 balance_label,
-                value_color=balance_color,
                 status=(
                     "positive" if trade_balance > 0
                     else ("negative" if trade_balance < 0 else None)
                 ),
+                accent=COLORS["purple"],
             )
 
-        st.caption("KPI mengikuti periode perdagangan yang dipilih.")
         if not monthly.empty:
             trend_dates = pd.to_datetime(monthly["periode_date"], errors="coerce").dropna()
             if not trend_dates.empty:
@@ -727,7 +790,7 @@ def render():
                     marker=dict(size=6),
                 ))
                 fig_trade.update_layout(xaxis_title="Periode", yaxis_title="USD Miliar", hovermode="x unified")
-                st.plotly_chart(style_chart(fig_trade, 255), use_container_width=True)
+                st.plotly_chart(style_chart(fig_trade, 255), width="stretch")
             else:
                 st.info("Data tren perdagangan tidak tersedia.")
         else:
@@ -742,35 +805,37 @@ def render():
                     "nilai_ekspor_usd", "nilai_impor_usd"
                 ]].copy()
             )
-            hs_table["Ekspor (USD Miliar)"] = (
-                hs_table.pop("nilai_ekspor_usd") / 1_000_000_000
+            # Satuan juta agar komoditas bernilai kecil tidak tampil sebagai 0.
+            hs_table["Ekspor (USD Juta)"] = (
+                pd.to_numeric(hs_table.pop("nilai_ekspor_usd"), errors="coerce") / 1_000_000
             ).round(2)
-            hs_table["Impor (USD Miliar)"] = (
-                hs_table.pop("nilai_impor_usd") / 1_000_000_000
+            hs_table["Impor (USD Juta)"] = (
+                pd.to_numeric(hs_table.pop("nilai_impor_usd"), errors="coerce") / 1_000_000
             ).round(2)
             hs_table = hs_table.rename(columns={
                 "kode_hs": "HS2",
                 "deskripsi_hs": "Komoditas",
             })
             hs_table = hs_table[
-                ["HS2", "Komoditas", "Ekspor (USD Miliar)", "Impor (USD Miliar)"]
+                ["HS2", "Komoditas", "Ekspor (USD Juta)", "Impor (USD Juta)"]
             ]
-            show_table(hs_table, 190)
+            show_table(
+                hs_table,
+                column_config={
+                    "Ekspor (USD Juta)": st.column_config.NumberColumn(format="localized"),
+                    "Impor (USD Juta)": st.column_config.NumberColumn(format="localized"),
+                },
+            )
         else:
             st.info("Data komoditas HS2 tidak tersedia untuk filter ini.")
-
-        st.caption("Tabel menampilkan 5 komoditas teratas berdasarkan nilai ekspor.")
 
     # -----------------------------------------------------
     # AI INSIGHT — PROMPT RINGKAS + CACHE BERDASARKAN DATA
     # -----------------------------------------------------
 
-    st.divider()
+    st.markdown('<div style="height:28px;"></div>', unsafe_allow_html=True)
     st.subheader("✨ AI Insight")
-    st.caption(
-        "Analisis bisnis singkat dari data yang sedang difilter. "
-        "Jika data dan filter tidak berubah, hasil sebelumnya digunakan kembali."
-    )
+    st.caption("Analisis singkat dari data yang sedang difilter.")
 
     # Kirim hanya angka ringkasan, bukan seluruh isi dataframe.
     # Prompt yang lebih pendek membantu mengurangi waktu dan token generasi.
@@ -814,7 +879,7 @@ Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
     if st.button(
         "✨ Generate AI Insight",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         key="talent_trade_generate_ai",
     ):
         show_talent_trade_ai(current_ai_key, ai_prompt)
@@ -824,7 +889,7 @@ Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
         st.success("AI Insight untuk data dan filter ini sudah tersedia.")
         if st.button(
             "Lihat AI Insight tersimpan",
-            use_container_width=True,
+            width="stretch",
             key="talent_trade_view_cached_ai",
         ):
             show_talent_trade_ai(current_ai_key, ai_prompt)
@@ -836,4 +901,4 @@ Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
             "baru untuk kombinasi tersebut."
         )
 
-    st.session_state["talent_trade_ai_last_key"] = current_ai_key
+    st.session_state["talent_trade_ai_last_key"] = current_ai_key   
