@@ -546,11 +546,14 @@ def render() -> None:
         )
     with k4:
         render_kpi_card(
-            "Risiko Keluar Bursa",
+            "Keluar Bursa (Delisting)",
             f"{len(df_delist):,} Aksi",
-            f"{cnt_delist_full} Keluar Bursa · {cnt_delist_part} Sebagian" if len(df_delist) > 0 else "Tidak Ada Delisting",
+            f"{cnt_delist_full} Penuh · {cnt_delist_part} Sebagian" if len(df_delist) > 0 else "Tidak Ada Delisting",
             accent="red" if len(df_delist) > 0 else "green",
-            tooltip="Perusahaan yang tercatat keluar dari bursa saham (Delisting / Partial Delisting). Wajib diwaspadai untuk kelayakan kredit dan kontrak jangka panjang.",
+            tooltip=(
+                "Penghapusan pencatatan saham/efek perusahaan dari Bursa Efek Indonesia (BEI). "
+                "Penuh (Delisting) = keluar seluruhnya dari bursa; Sebagian (Partial Delisting) = penghapusan sebagian saham tercatat."
+            ),
         )
 
     st.divider()
@@ -568,24 +571,23 @@ def render() -> None:
         chip_pr = f"Prospek: {len(df_prospek)}"
         chip_up = f"Update: {len(df_update)}"
 
-        c_chip, c_q = st.columns([1.65, 1.0], vertical_alignment="bottom")
-        with c_chip:
-            selected_ojk_chip = st.segmented_control(
-                "Tag Pengumuman",
-                options=[chip_all, chip_rf, chip_pr, chip_up],
-                default=chip_all,
-                label_visibility="collapsed",
-                key="reg_ojk_chip",
-            )
-            if not selected_ojk_chip:
-                selected_ojk_chip = chip_all
-        with c_q:
-            q_ojk = st.text_input(
-                "Cari Pengumuman OJK",
-                placeholder="🔍 Cari nama perusahaan / kata kunci...",
-                label_visibility="collapsed",
-                key="reg_ojk_search",
-            )
+        selected_ojk_chip = st.segmented_control(
+            "Tag Pengumuman",
+            options=[chip_all, chip_rf, chip_pr, chip_up],
+            default=chip_all,
+            label_visibility="collapsed",
+            width="stretch",
+            key="reg_ojk_chip",
+        )
+        if not selected_ojk_chip:
+            selected_ojk_chip = chip_all
+
+        q_ojk = st.text_input(
+            "Cari Pengumuman OJK",
+            placeholder="🔍 Cari nama perusahaan / kata kunci...",
+            label_visibility="collapsed",
+            key="reg_ojk_search",
+        )
 
         df_feed = df_p_filt.copy()
         if selected_ojk_chip == chip_rf:
@@ -617,10 +619,10 @@ def render() -> None:
                 feed_display,
                 hide_index=True,
                 width="stretch",
-                height=350,
+                height=315,
                 column_config={
                     "Tanggal": st.column_config.TextColumn("Tanggal", width="small"),
-                    "Status": st.column_config.TextColumn("Status", width="small"),
+                    "Status": st.column_config.TextColumn("Status"),
                     "Judul Pengumuman": st.column_config.TextColumn("Judul Pengumuman", width="large"),
                     "Link": st.column_config.LinkColumn("Dokumen", display_text="Buka ↗", width="small"),
                 },
@@ -649,6 +651,10 @@ def render() -> None:
                 .sort_values("jumlah", ascending=True)
             )
             bar_scale = ["#0ea5e9", "#0284c7"] if is_light_mode() else ["#0ea5e9", "#37f3ff"]
+            font_color = "#342f2a" if is_light_mode() else "#ecf7ff"
+            max_val = max(int(reg_counts["jumlah"].max()), 1)
+            x_dtick = 2 if max_val >= 6 else 1
+
             fig_reg = px.bar(
                 reg_counts,
                 x="jumlah",
@@ -668,13 +674,37 @@ def render() -> None:
                     "Jumlah Rancangan: %{x} dokumen<extra></extra>"
                 ),
             )
-            _apply_chart_style(fig_reg, title="Rancangan Aturan per Bidang Industri")
+            _apply_chart_style(fig_reg, title="")
             fig_reg.update_layout(
-                xaxis_title="Jumlah Rancangan",
+                title=dict(
+                    text="Rancangan Aturan per Bidang Industri",
+                    x=0.04,
+                    y=0.94,
+                    xanchor="left",
+                    yanchor="top",
+                    xref="container",
+                    yref="container",
+                    font=dict(color=font_color, size=15),
+                ),
+                xaxis_title="",
                 yaxis_title="",
                 coloraxis_showscale=False,
-                height=295,
-                xaxis=dict(dtick=2),
+                height=360,
+                margin=dict(l=20, r=36, t=60, b=62),
+                xaxis=dict(dtick=x_dtick, range=[0, max_val * 1.14]),
+                annotations=[
+                    dict(
+                        text="Jumlah Rancangan",
+                        xref="x",
+                        yref="paper",
+                        x=max_val / 2,
+                        y=-0.18,
+                        xanchor="center",
+                        yanchor="top",
+                        showarrow=False,
+                        font=dict(size=13, color=font_color),
+                    )
+                ],
             )
             st.plotly_chart(fig_reg, width="stretch", key="reg_bar_satker")
 
@@ -689,21 +719,54 @@ def render() -> None:
                 ]
                 st.caption(f"*Terbaru ({latest_dt_str}): {' • '.join(snippets)}*")
 
-            with st.expander(f"📄 Lihat Daftar & Tautan Rancangan Aturan ({len(df_r_filt)} Dokumen)"):
+    # Daftar & Tautan Rancangan Aturan OJK dipindahkan ke baris penuh (full-width)
+    # agar judul peraturan yang panjang mudah dibaca tanpa terpotong.
+    if not df_r_filt.empty:
+        with st.container(border=True):
+            r_hdr, r_search = st.columns([1.4, 1.0], vertical_alignment="center")
+            with r_hdr:
+                st.markdown(
+                    f"**📄 Daftar & Tautan Rancangan Aturan OJK ({len(df_r_filt)} Dokumen)**"
+                )
+            with r_search:
+                q_reg = st.text_input(
+                    "Cari Rancangan Aturan OJK",
+                    placeholder="🔍 Cari judul, bidang industri, atau kata kunci...",
+                    label_visibility="collapsed",
+                    key="reg_rancangan_search",
+                )
+
+            df_r_table = df_r_filt.copy()
+            if q_reg.strip():
+                kw_r = q_reg.strip()
+                df_r_table = df_r_table[
+                    df_r_table["judul"].fillna("").str.contains(kw_r, case=False, regex=False)
+                    | df_r_table["satker_label"].fillna("").str.contains(kw_r, case=False, regex=False)
+                    | df_r_table["isi_teks"].fillna("").str.contains(kw_r, case=False, regex=False)
+                ]
+
+            if df_r_table.empty:
+                st.info("Tidak ada rancangan aturan OJK yang sesuai dengan kata kunci pencarian.")
+            else:
                 reg_table = pd.DataFrame(
                     {
-                        "Tanggal": df_r_filt["tanggal_rilis"].apply(lambda d: _fmt_date_id(d, include_year=True)),
-                        "Bidang Industri": df_r_filt["satker_label"],
-                        "Judul Rancangan": df_r_filt["judul"],
-                        "Link": df_r_filt["url_efektif"],
+                        "Tanggal": df_r_table["tanggal_rilis"].apply(
+                            lambda d: _fmt_date_id(d, include_year=True)
+                        ),
+                        "Bidang Industri": df_r_table["satker_label"],
+                        "Judul Rancangan": df_r_table["judul"],
+                        "Link": df_r_table["url_efektif"],
                     }
                 )
                 st.dataframe(
                     reg_table,
                     hide_index=True,
                     width="stretch",
-                    height=240,
+                    height=320,
                     column_config={
+                        "Tanggal": st.column_config.TextColumn("Tanggal", width="small"),
+                        "Bidang Industri": st.column_config.TextColumn("Bidang Industri", width="medium"),
+                        "Judul Rancangan": st.column_config.TextColumn("Judul Rancangan", width="large"),
                         "Link": st.column_config.LinkColumn("Dokumen", display_text="Buka ↗", width="small"),
                     },
                 )
@@ -840,8 +903,8 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
 
     st.divider()
 
-    # ------------------------------------------------------------------------
-    # 4. PANEL BAWAH: RADAR AKSI PERUSAHAAN DI BURSA (IDX)
+# ------------------------------------------------------------------------
+    # 4. PANEL BAWAH: RADAR AKSI PERUSAHAAN DI BURSA (IDX) — 1 TABEL TERPADU
     # ------------------------------------------------------------------------
     st.subheader(f"📊 Radar Aksi Perusahaan di Bursa ({len(df_ca_filt)} Aksi Tercatat)")
 
@@ -876,68 +939,12 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
         else df_ca_filt.copy()
     )
 
-    summary_rows = []
-    kategori_order = [
-        "Sinyal Ekspansi / Pendanaan",
-        "Risiko Tinggi (Delisting)",
-        "Aksi Likuiditas Pasar",
-        "Lainnya",
-    ]
-    for kat in kategori_order:
-        sub = df_ca_view[df_ca_view["kategori_sinyal"] == kat]
-        if sub.empty:
-            continue
-        matched_emiten = int(sub.loc[sub["terhubung_lk"], "kode_emiten"].nunique())
-        matched_rows = int(sub["terhubung_lk"].sum())
-        total_aksi = int(len(sub))
-        tindakan_list = ", ".join(
-            f"{TINDAKAN_SHORT.get(k, k)} ({int(v)})"
-            for k, v in sub["jenis_tindakan"].value_counts().items()
-        )
-        if kat == "Sinyal Ekspansi / Pendanaan":
-            ket = (
-                f"Prioritas peluang ekspansi; {matched_emiten} perusahaan sudah dilengkapi data Laporan Keuangan."
-            )
-        elif kat == "Risiko Tinggi (Delisting)":
-            ket = (
-                f"Perlu kewaspadaan tinggi; {total_aksi - matched_rows} dari {total_aksi} aksi "
-                "belum memiliki data Laporan Keuangan terbaru."
-            )
-        elif kat == "Aksi Likuiditas Pasar":
-            ket = (
-                f"Aksi untuk mempermudah transaksi saham di bursa "
-                f"({matched_emiten} perusahaan dilengkapi data Laporan Keuangan)."
-            )
-        else:
-            ket = f"{matched_emiten} perusahaan dilengkapi data Laporan Keuangan."
-
-        summary_rows.append(
-            {
-                "Rentang / Tgl": _fmt_date_range_compact(sub["tanggal_pencatatan"]),
-                "Kategori Sinyal": SINYAL_FRIENDLY_LABEL.get(kat, kat),
-                "Jenis Aksi": tindakan_list,
-                "Jumlah": f"{total_aksi} aksi",
-                "Catatan Kondisi": ket,
-            }
-        )
-
-    if summary_rows:
-        st.dataframe(
-            pd.DataFrame(summary_rows),
-            hide_index=True,
-            width="stretch",
-            height=min(185, 42 + 36 * len(summary_rows)),
-        )
-
-    with st.expander(
-        f"🔍 Lihat Detail Perusahaan & Aksi Bursa ({len(df_ca_view)} Baris)",
-        expanded=False,
-    ):
+    with st.container(border=True):
         c_ca_search, c_ca_toggle = st.columns([2.1, 1.0], vertical_alignment="center")
         with c_ca_search:
             q_ca = st.text_input(
                 "Cari Kode / Nama Perusahaan",
-                placeholder="🔍 Cari kode atau nama perusahaan (mis. INET, PYFA, WSBP...)",
+                placeholder="🔍 Cari kode, nama perusahaan, sektor, atau jenis aksi (mis. INET, PYFA, WSBP...)",
                 label_visibility="collapsed",
                 key="reg_ca_search",
             )
@@ -956,6 +963,7 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
             df_ca_detail = df_ca_detail[
                 df_ca_detail["kode_emiten"].fillna("").str.contains(kw_ca, case=False, regex=False)
                 | df_ca_detail["nama_perusahaan"].fillna("").str.contains(kw_ca, case=False, regex=False)
+                | df_ca_detail["sektor_nama"].fillna("").str.contains(kw_ca, case=False, regex=False)
                 | df_ca_detail["jenis_tindakan"].fillna("").str.contains(kw_ca, case=False, regex=False)
             ]
 
@@ -965,39 +973,56 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
             na_position="last",
         )
 
-        detail_display = pd.DataFrame(
-            {
-                "Tanggal": df_ca_detail["tanggal_pencatatan"].apply(
-                    lambda d: _fmt_date_id(d, include_year=True)
-                ),
-                "Kode": df_ca_detail["kode_emiten"],
-                "Nama Perusahaan": df_ca_detail["nama_perusahaan"].fillna("—"),
-                "Sektor": df_ca_detail["sektor_nama"].fillna("—"),
-                "Kategori Sinyal": df_ca_detail["kategori_sinyal"].map(SINYAL_FRIENDLY_LABEL).fillna(
-                    df_ca_detail["kategori_sinyal"]
-                ),
-                "Jenis Aksi": df_ca_detail["jenis_tindakan"].map(TINDAKAN_SHORT).fillna(
-                    df_ca_detail["jenis_tindakan"]
-                ),
-                "Jumlah Saham": df_ca_detail["jumlah_saham"],
-                "Status Keuangan": df_ca_detail["financial_health_flag"]
-                .map(HEALTH_BADGE_MAP)
-                .fillna("⚪ Data Keuangan Belum Tersedia"),
-                "Laporan Keuangan": df_ca_detail["link_sumber"],
-            }
+        matched_emiten = int(df_ca_detail.loc[df_ca_detail["terhubung_lk"], "kode_emiten"].nunique())
+        rentang_str = _fmt_date_range_compact(df_ca_detail["tanggal_pencatatan"])
+        st.caption(
+            f"Menampilkan **{len(df_ca_detail)} aksi** ({rentang_str}) · "
+            f"**{matched_emiten} perusahaan** sudah terhubung dengan data Laporan Keuangan IDX."
         )
 
-        st.dataframe(
-            detail_display,
-            hide_index=True,
-            width="stretch",
-            height=340,
-            column_config={
-                "Jumlah Saham": st.column_config.NumberColumn("Jumlah Saham", format="%,.0f"),
-                "Status Keuangan": st.column_config.TextColumn(
-                    "Status Keuangan",
-                    help="Sehat: utang terkendali | Utang Tinggi: total utang > 2x modal (DER > 2) | Modal Minus: utang melebihi aset (Ekuitas ≤ 0).",
-                ),
-                "Laporan Keuangan": st.column_config.LinkColumn("Laporan Keuangan", display_text="Buka ↗"),
-            },
+        if df_ca_detail.empty:
+            st.info("Tidak ada aksi perusahaan yang cocok dengan pencarian/filter saat ini.")
+        else:
+            detail_display = pd.DataFrame(
+                {
+                    "Tanggal": df_ca_detail["tanggal_pencatatan"].apply(
+                        lambda d: _fmt_date_id(d, include_year=True)
+                    ),
+                    "Kode": df_ca_detail["kode_emiten"],
+                    "Nama Perusahaan": df_ca_detail["nama_perusahaan"].fillna("—"),
+                    "Sektor": df_ca_detail["sektor_nama"].fillna("—"),
+                    "Kategori Sinyal": df_ca_detail["kategori_sinyal"].map(SINYAL_FRIENDLY_LABEL).fillna(
+                        df_ca_detail["kategori_sinyal"]
+                    ),
+                    "Jenis Aksi": df_ca_detail["jenis_tindakan"].map(TINDAKAN_SHORT).fillna(
+                        df_ca_detail["jenis_tindakan"]
+                    ),
+                    "Jumlah Saham": df_ca_detail["jumlah_saham"],
+                    "Status Keuangan": df_ca_detail["financial_health_flag"]
+                    .map(HEALTH_BADGE_MAP)
+                    .fillna("⚪ Data Keuangan Belum Tersedia"),
+                    "Laporan Keuangan": df_ca_detail["link_sumber"],
+                }
+            )
+
+            st.dataframe(
+                detail_display,
+                hide_index=True,
+                width="stretch",
+                height=380,
+                column_config={
+                    "Jumlah Saham": st.column_config.NumberColumn("Jumlah Saham", format="%,.0f"),
+                    "Status Keuangan": st.column_config.TextColumn(
+                        "Status Keuangan",
+                        help="Sehat: Modal > 0 & Utang ≤ 2x modal (DER ≤ 2) | Utang Tinggi: Total utang > 2x modal (DER > 2) | Modal Minus: Total utang melebihi aset (Ekuitas ≤ 0).",
+                    ),
+                    "Laporan Keuangan": st.column_config.LinkColumn("Laporan Keuangan", display_text="Buka ↗"),
+                },
+            )
+
+        st.caption(
+            "**Kriteria Status Keuangan (berdasarkan Neraca IDX):** "
+            "🟢 **Sehat** = modal positif & total utang ≤ 2x modal (DER ≤ 2,0) · "
+            "🟡 **Utang Tinggi** = total utang > 2x modal (DER > 2,0) · "
+            "🔴 **Modal Minus** = total utang melebihi aset (Ekuitas ≤ 0)."
         )
