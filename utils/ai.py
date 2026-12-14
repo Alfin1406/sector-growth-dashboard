@@ -2,8 +2,11 @@ import os
 import time
 
 import streamlit as st
+from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
+
+load_dotenv()
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 FALLBACK_GEMINI_MODELS = (
@@ -19,19 +22,23 @@ _LAST_WORKING_MODEL: str | None = None
 
 
 def _get_config_value(key: str) -> str | None:
-    """Ambil nilai konfigurasi dari st.secrets, fallback ke environment variable."""
+    """Ambil nilai konfigurasi dari .env / environment variable, fallback ke st.secrets."""
+    local_val = os.getenv(key, "").strip()
+    if local_val:
+        return local_val
+
     try:
         val = st.secrets.get(key)
         if val:
             return str(val).strip()
-    except (FileNotFoundError, KeyError):
+    except Exception:
         pass
-    local_val = os.getenv(key, "").strip()
-    return local_val or None
+
+    return None
 
 
 def get_gemini_api_key() -> str | None:
-    """Ambil GEMINI_API_KEY dari st.secrets, fallback ke .env lokal."""
+    """Ambil GEMINI_API_KEY dari .env lokal, fallback ke st.secrets saat deploy."""
     return _get_config_value("GEMINI_API_KEY")
 
 
@@ -132,7 +139,7 @@ def generate_ai_summary(
     api_key = get_gemini_api_key()
     if not api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY belum dikonfigurasi di .streamlit/secrets.toml atau .env."
+            "GEMINI_API_KEY belum dikonfigurasi di .env (lokal) atau Streamlit Secrets (deploy)."
         )
 
     primary_model = (model or get_default_gemini_model()).strip()
