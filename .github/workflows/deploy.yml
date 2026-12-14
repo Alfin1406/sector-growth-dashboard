@@ -2,7 +2,7 @@ name: Deploy ALFN Web
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "develop" ]
 
 jobs:
   deploy:
