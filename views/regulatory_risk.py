@@ -461,7 +461,7 @@ def render() -> None:
     with k2:
         render_kpi_card(
             "Peringatan OJK (Red Flag)",
-            f"{len(df_redflag):,} Dokumen",
+            f"{len(df_redflag):,} Pengumuman",
             (
                 "Sanksi / Cabut Izin / Tutup"
                 if len(df_redflag) > 0
@@ -848,7 +848,7 @@ KONTEKS FILTER:
 
 RINGKASAN KPI:
 - Prospek Baru OJK (Izin Usaha Baru): {len(df_prospek)} perusahaan
-- Peringatan OJK (Sanksi / Cabut Izin / Tutup): {len(df_redflag)} dokumen
+- Peringatan OJK (Sanksi / Cabut Izin / Tutup): {len(df_redflag)} pengumuman
 - Sinyal Ekspansi Bursa (Galang Dana): {len(df_ekspansi)} aksi (Warrant {cnt_warrant}, Rights Issue {cnt_rights}, Obligasi Konversi {cnt_mcb})
 - Risiko Keluar Bursa (Delisting): {len(df_delist)} aksi ({cnt_delist_full} Keluar Bursa, {cnt_delist_part} Sebagian) — contoh kode: {sample_delist}
 
