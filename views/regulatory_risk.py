@@ -201,8 +201,18 @@ CORP_ACTION_FALLBACK_SQL = """
 # LABEL RAMAH AWAM & FORMATTING HELPERS
 # ============================================================================
 MONTH_ID = {
-    1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "Mei", 6: "Jun",
-    7: "Jul", 8: "Ags", 9: "Sep", 10: "Okt", 11: "Nov", 12: "Des",
+    1: "Jan",
+    2: "Feb",
+    3: "Mar",
+    4: "Apr",
+    5: "Mei",
+    6: "Jun",
+    7: "Jul",
+    8: "Ags",
+    9: "Sep",
+    10: "Okt",
+    11: "Nov",
+    12: "Des",
 }
 
 SATKER_FRIENDLY_LABEL = {
@@ -332,16 +342,22 @@ def _load_regulatory_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     df_ca = fetch_cached_dataframe(CORP_ACTION_SILVER_SQL).copy()
 
     if not df_ojk_p.empty:
-        df_ojk_p["tanggal_rilis"] = pd.to_datetime(df_ojk_p["tanggal_rilis"], errors="coerce")
+        df_ojk_p["tanggal_rilis"] = pd.to_datetime(
+            df_ojk_p["tanggal_rilis"], errors="coerce"
+        )
         df_ojk_p["url_efektif"] = df_ojk_p.apply(_pick_url, axis=1)
 
     if not df_ojk_r.empty:
-        df_ojk_r["tanggal_rilis"] = pd.to_datetime(df_ojk_r["tanggal_rilis"], errors="coerce")
+        df_ojk_r["tanggal_rilis"] = pd.to_datetime(
+            df_ojk_r["tanggal_rilis"], errors="coerce"
+        )
         df_ojk_r["satker_label"] = df_ojk_r["satker"].apply(_satker_display)
         df_ojk_r["url_efektif"] = df_ojk_r.apply(_pick_url, axis=1)
 
     if not df_ca.empty:
-        df_ca["tanggal_pencatatan"] = pd.to_datetime(df_ca["tanggal_pencatatan"], errors="coerce")
+        df_ca["tanggal_pencatatan"] = pd.to_datetime(
+            df_ca["tanggal_pencatatan"], errors="coerce"
+        )
         for col in ("jumlah_saham", "jumlah_saham_setelah_tindakan", "der_ratio"):
             df_ca[col] = pd.to_numeric(df_ca[col], errors="coerce")
         df_ca["terhubung_lk"] = df_ca["nama_perusahaan"].notna()
@@ -357,11 +373,15 @@ def _popup_ai_regulatory_brief(cache_key: str, prompt: str) -> None:
     from_cache = cache_key in st.session_state
 
     if not from_cache:
-        with st.spinner("Menganalisis dampak Rancangan Aturan OJK, Peringatan Risiko, & Aksi Bursa..."):
+        with st.spinner(
+            "Menganalisis dampak Rancangan Aturan OJK, Peringatan Risiko, & Aksi Bursa..."
+        ):
             try:
                 raw_text = generate_ai_summary(prompt)
                 st.session_state[cache_key] = (
-                    raw_text.replace("<br>", "; ").replace("<br/>", "; ").replace("<br />", "; ")
+                    raw_text.replace("<br>", "; ")
+                    .replace("<br/>", "; ")
+                    .replace("<br />", "; ")
                 )
             except Exception as exc:
                 st.error(f"Gagal menghasilkan AI Ringkasan Dampak Regulasi: {exc}")
@@ -374,9 +394,13 @@ def _popup_ai_regulatory_brief(cache_key: str, prompt: str) -> None:
     c_info, c_dl = st.columns([2.2, 1.0], vertical_alignment="center")
     with c_info:
         if from_cache:
-            st.caption("✅ Menampilkan hasil tersimpan pada sesi ini (hemat kuota token AI).")
+            st.caption(
+                "✅ Menampilkan hasil tersimpan pada sesi ini (hemat kuota token AI)."
+            )
         else:
-            st.caption("✨ Ringkasan baru dihasilkan dari data filter yang sedang aktif.")
+            st.caption(
+                "✨ Ringkasan baru dihasilkan dari data filter yang sedang aktif."
+            )
     with c_dl:
         st.download_button(
             "📥 Unduh Ringkasan (.md)",
@@ -442,7 +466,9 @@ def render() -> None:
                 kat_ojk_opts,
                 index=0,
                 format_func=lambda x: (
-                    f"Semua ({len(df_p_time)})" if x == "Semua" else KATEGORI_OJK_DISPLAY.get(x, x)
+                    f"Semua ({len(df_p_time)})"
+                    if x == "Semua"
+                    else KATEGORI_OJK_DISPLAY.get(x, x)
                 ),
                 help="Pisahkan pengumuman OJK berdasarkan peluang izin usaha baru, peringatan sanksi/cabut izin, atau pembaruan nama perusahaan.",
                 key="reg_filter_kat_ojk",
@@ -474,7 +500,9 @@ def render() -> None:
                 "Sinyal Aksi Bursa (IDX)",
                 sinyal_opts,
                 index=0,
-                format_func=lambda x: "Semua" if x == "Semua" else SINYAL_FRIENDLY_LABEL.get(x, x),
+                format_func=lambda x: (
+                    "Semua" if x == "Semua" else SINYAL_FRIENDLY_LABEL.get(x, x)
+                ),
                 help="Saring aksi korporasi perusahaan terbuka di bursa: penggalangan dana ekspansi, risiko keluar bursa, atau pemecahan saham.",
                 key="reg_filter_sinyal",
             )
@@ -494,27 +522,55 @@ def render() -> None:
     # ------------------------------------------------------------------------
     # 2. BARIS 4 KARTU KPI RADAR BERWARNA
     # ------------------------------------------------------------------------
-    df_prospek = df_p_filt[df_p_filt["kategori_pengumuman"] == "Prospek Baru (Izin Usaha Baru)"]
-    df_redflag = df_p_filt[df_p_filt["kategori_pengumuman"] == "Red Flag (Sanksi / Cabut Izin / Tutup)"]
-    df_update = df_p_filt[df_p_filt["kategori_pengumuman"] == "Update Entitas (Rebranding)"]
+    df_prospek = df_p_filt[
+        df_p_filt["kategori_pengumuman"] == "Prospek Baru (Izin Usaha Baru)"
+    ]
+    df_redflag = df_p_filt[
+        df_p_filt["kategori_pengumuman"] == "Red Flag (Sanksi / Cabut Izin / Tutup)"
+    ]
+    df_update = df_p_filt[
+        df_p_filt["kategori_pengumuman"] == "Update Entitas (Rebranding)"
+    ]
 
-    df_ekspansi = df_ca_filt[df_ca_filt["kategori_sinyal"] == "Sinyal Ekspansi / Pendanaan"]
+    df_ekspansi = df_ca_filt[
+        df_ca_filt["kategori_sinyal"] == "Sinyal Ekspansi / Pendanaan"
+    ]
     df_delist = df_ca_filt[df_ca_filt["kategori_sinyal"] == "Risiko Tinggi (Delisting)"]
 
-    cnt_warrant = int((df_ekspansi["jenis_tindakan"] == "Warrant").sum()) if not df_ekspansi.empty else 0
-    cnt_rights = int(
-        df_ekspansi["jenis_tindakan"].isin(["Preemptive Rights", "Non-Preemptive Rights"]).sum()
-    ) if not df_ekspansi.empty else 0
-    cnt_mcb = int(
-        (df_ekspansi["jenis_tindakan"] == "Mandatory Convertible Bond").sum()
-    ) if not df_ekspansi.empty else 0
+    cnt_warrant = (
+        int((df_ekspansi["jenis_tindakan"] == "Warrant").sum())
+        if not df_ekspansi.empty
+        else 0
+    )
+    cnt_rights = (
+        int(
+            df_ekspansi["jenis_tindakan"]
+            .isin(["Preemptive Rights", "Non-Preemptive Rights"])
+            .sum()
+        )
+        if not df_ekspansi.empty
+        else 0
+    )
+    cnt_mcb = (
+        int((df_ekspansi["jenis_tindakan"] == "Mandatory Convertible Bond").sum())
+        if not df_ekspansi.empty
+        else 0
+    )
 
-    cnt_delist_full = int((df_delist["jenis_tindakan"] == "Delisting").sum()) if not df_delist.empty else 0
-    cnt_delist_part = int(
-        (df_delist["jenis_tindakan"] == "Partial Delisting").sum()
-    ) if not df_delist.empty else 0
+    cnt_delist_full = (
+        int((df_delist["jenis_tindakan"] == "Delisting").sum())
+        if not df_delist.empty
+        else 0
+    )
+    cnt_delist_part = (
+        int((df_delist["jenis_tindakan"] == "Partial Delisting").sum())
+        if not df_delist.empty
+        else 0
+    )
 
-    prospek_period = _fmt_month_range(df_prospek["tanggal_rilis"]) if not df_prospek.empty else "-"
+    prospek_period = (
+        _fmt_month_range(df_prospek["tanggal_rilis"]) if not df_prospek.empty else "-"
+    )
 
     k1, k2, k3, k4 = st.columns(4, gap="medium")
     with k1:
@@ -529,7 +585,11 @@ def render() -> None:
         render_kpi_card(
             "Peringatan OJK (Red Flag)",
             f"{len(df_redflag):,} Dokumen",
-            "Sanksi / Cabut Izin / Tutup" if len(df_redflag) > 0 else "Tidak Ada Peringatan",
+            (
+                "Sanksi / Cabut Izin / Tutup"
+                if len(df_redflag) > 0
+                else "Tidak Ada Peringatan"
+            ),
             accent="red" if len(df_redflag) > 0 else "green",
             tooltip="Pengumuman resmi OJK terkait sanksi administratif, perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha.",
         )
@@ -548,7 +608,11 @@ def render() -> None:
         render_kpi_card(
             "Keluar Bursa (Delisting)",
             f"{len(df_delist):,} Aksi",
-            f"{cnt_delist_full} Penuh · {cnt_delist_part} Sebagian" if len(df_delist) > 0 else "Tidak Ada Delisting",
+            (
+                f"{cnt_delist_full} Penuh · {cnt_delist_part} Sebagian"
+                if len(df_delist) > 0
+                else "Tidak Ada Delisting"
+            ),
             accent="red" if len(df_delist) > 0 else "green",
             tooltip=(
                 "Penghapusan pencatatan saham/efek perusahaan dari Bursa Efek Indonesia (BEI). "
@@ -591,17 +655,26 @@ def render() -> None:
 
         df_feed = df_p_filt.copy()
         if selected_ojk_chip == chip_rf:
-            df_feed = df_feed[df_feed["kategori_pengumuman"] == "Red Flag (Sanksi / Cabut Izin / Tutup)"]
+            df_feed = df_feed[
+                df_feed["kategori_pengumuman"]
+                == "Red Flag (Sanksi / Cabut Izin / Tutup)"
+            ]
         elif selected_ojk_chip == chip_pr:
-            df_feed = df_feed[df_feed["kategori_pengumuman"] == "Prospek Baru (Izin Usaha Baru)"]
+            df_feed = df_feed[
+                df_feed["kategori_pengumuman"] == "Prospek Baru (Izin Usaha Baru)"
+            ]
         elif selected_ojk_chip == chip_up:
-            df_feed = df_feed[df_feed["kategori_pengumuman"] == "Update Entitas (Rebranding)"]
+            df_feed = df_feed[
+                df_feed["kategori_pengumuman"] == "Update Entitas (Rebranding)"
+            ]
 
         if q_ojk.strip():
             kw = q_ojk.strip()
             df_feed = df_feed[
                 df_feed["judul"].fillna("").str.contains(kw, case=False, regex=False)
-                | df_feed["isi_teks"].fillna("").str.contains(kw, case=False, regex=False)
+                | df_feed["isi_teks"]
+                .fillna("")
+                .str.contains(kw, case=False, regex=False)
             ]
 
         if df_feed.empty:
@@ -609,22 +682,29 @@ def render() -> None:
         else:
             feed_display = pd.DataFrame(
                 {
-                    "Tanggal": df_feed["tanggal_rilis"].apply(lambda d: _fmt_date_id(d, include_year=True)),
-                    "Status": df_feed["kategori_pengumuman"].map(KATEGORI_OJK_BADGE).fillna("⚪ Lainnya"),
+                    "Tanggal": df_feed["tanggal_rilis"].apply(
+                        lambda d: _fmt_date_id(d, include_year=True)
+                    ),
+                    "Status": df_feed["kategori_pengumuman"]
+                    .map(KATEGORI_OJK_BADGE)
+                    .fillna("⚪ Lainnya"),
                     "Judul Pengumuman": df_feed["judul"],
                     "Link": df_feed["url_efektif"],
                 }
             )
             st.dataframe(
                 feed_display,
+                use_container_width=True,
                 hide_index=True,
-                width="stretch",
-                height=315,
                 column_config={
-                    "Tanggal": st.column_config.TextColumn("Tanggal", width="small"),
-                    "Status": st.column_config.TextColumn("Status"),
-                    "Judul Pengumuman": st.column_config.TextColumn("Judul Pengumuman", width="large"),
-                    "Link": st.column_config.LinkColumn("Dokumen", display_text="Buka ↗", width="small"),
+                    "Tanggal": st.column_config.TextColumn("Tanggal", width=85),
+                    "Status": st.column_config.TextColumn("Status", width=95),
+                    "Judul Pengumuman": st.column_config.TextColumn(
+                        "Judul Pengumuman", width="medium"
+                    ),
+                    "Link": st.column_config.LinkColumn(
+                        "Dokumen", display_text="Buka ↗", width=70
+                    ),
                 },
             )
 
@@ -650,7 +730,9 @@ def render() -> None:
                 .rename(columns={"size": "jumlah"})
                 .sort_values("jumlah", ascending=True)
             )
-            bar_scale = ["#0ea5e9", "#0284c7"] if is_light_mode() else ["#0ea5e9", "#37f3ff"]
+            bar_scale = (
+                ["#0ea5e9", "#0284c7"] if is_light_mode() else ["#0ea5e9", "#37f3ff"]
+            )
             font_color = "#342f2a" if is_light_mode() else "#ecf7ff"
             max_val = max(int(reg_counts["jumlah"].max()), 1)
             x_dtick = 2 if max_val >= 6 else 1
@@ -710,11 +792,15 @@ def render() -> None:
 
             latest_regs = df_r_filt.head(2)
             if not latest_regs.empty:
-                latest_dt_str = _fmt_date_id(latest_regs.iloc[0]["tanggal_rilis"], include_year=False)
+                latest_dt_str = _fmt_date_id(
+                    latest_regs.iloc[0]["tanggal_rilis"], include_year=False
+                )
                 snippets = [
-                    f"{str(r['judul'])[:46].rstrip()}… ({r['satker']})"
-                    if len(str(r["judul"])) > 46
-                    else f"{r['judul']} ({r['satker']})"
+                    (
+                        f"{str(r['judul'])[:46].rstrip()}… ({r['satker']})"
+                        if len(str(r["judul"])) > 46
+                        else f"{r['judul']} ({r['satker']})"
+                    )
                     for _, r in latest_regs.iterrows()
                 ]
                 st.caption(f"*Terbaru ({latest_dt_str}): {' • '.join(snippets)}*")
@@ -740,13 +826,21 @@ def render() -> None:
             if q_reg.strip():
                 kw_r = q_reg.strip()
                 df_r_table = df_r_table[
-                    df_r_table["judul"].fillna("").str.contains(kw_r, case=False, regex=False)
-                    | df_r_table["satker_label"].fillna("").str.contains(kw_r, case=False, regex=False)
-                    | df_r_table["isi_teks"].fillna("").str.contains(kw_r, case=False, regex=False)
+                    df_r_table["judul"]
+                    .fillna("")
+                    .str.contains(kw_r, case=False, regex=False)
+                    | df_r_table["satker_label"]
+                    .fillna("")
+                    .str.contains(kw_r, case=False, regex=False)
+                    | df_r_table["isi_teks"]
+                    .fillna("")
+                    .str.contains(kw_r, case=False, regex=False)
                 ]
 
             if df_r_table.empty:
-                st.info("Tidak ada rancangan aturan OJK yang sesuai dengan kata kunci pencarian.")
+                st.info(
+                    "Tidak ada rancangan aturan OJK yang sesuai dengan kata kunci pencarian."
+                )
             else:
                 reg_table = pd.DataFrame(
                     {
@@ -764,10 +858,18 @@ def render() -> None:
                     width="stretch",
                     height=320,
                     column_config={
-                        "Tanggal": st.column_config.TextColumn("Tanggal", width="small"),
-                        "Bidang Industri": st.column_config.TextColumn("Bidang Industri", width="medium"),
-                        "Judul Rancangan": st.column_config.TextColumn("Judul Rancangan", width="large"),
-                        "Link": st.column_config.LinkColumn("Dokumen", display_text="Buka ↗", width="small"),
+                        "Tanggal": st.column_config.TextColumn(
+                            "Tanggal", width="small"
+                        ),
+                        "Bidang Industri": st.column_config.TextColumn(
+                            "Bidang Industri", width="medium"
+                        ),
+                        "Judul Rancangan": st.column_config.TextColumn(
+                            "Judul Rancangan", width="large"
+                        ),
+                        "Link": st.column_config.LinkColumn(
+                            "Dokumen", display_text="Buka ↗", width="small"
+                        ),
                     },
                 )
 
@@ -775,7 +877,9 @@ def render() -> None:
         reg_by_satker = (
             "\n".join(
                 f"- {r['satker_label']} ({r['target_industri']}): {r['jumlah']} rancangan"
-                for _, r in df_r_filt.groupby(["satker_label", "target_industri"], as_index=False)
+                for _, r in df_r_filt.groupby(
+                    ["satker_label", "target_industri"], as_index=False
+                )
                 .size()
                 .rename(columns={"size": "jumlah"})
                 .sort_values("jumlah", ascending=False)
@@ -809,22 +913,17 @@ def render() -> None:
             else "- Tidak ada peringatan sanksi/cabut izin OJK pada filter aktif."
         )
 
-        df_eks_sehat = (
-            df_ekspansi[df_ekspansi["financial_health_flag"] == "Sehat"]
-            .drop_duplicates(subset=["kode_emiten"])
-        )
-        df_eks_risk = (
-            df_ekspansi[
-                df_ekspansi["financial_health_flag"].isin(
-                    ["High Leverage (DER > 2)", "Defisiensi Modal (High Risk)"]
-                )
-            ]
-            .drop_duplicates(subset=["kode_emiten"])
-        )
-        df_eks_nol = (
-            df_ekspansi[df_ekspansi["financial_health_flag"].isna()]
-            .drop_duplicates(subset=["kode_emiten"])
-        )
+        df_eks_sehat = df_ekspansi[
+            df_ekspansi["financial_health_flag"] == "Sehat"
+        ].drop_duplicates(subset=["kode_emiten"])
+        df_eks_risk = df_ekspansi[
+            df_ekspansi["financial_health_flag"].isin(
+                ["High Leverage (DER > 2)", "Defisiensi Modal (High Risk)"]
+            )
+        ].drop_duplicates(subset=["kode_emiten"])
+        df_eks_nol = df_ekspansi[
+            df_ekspansi["financial_health_flag"].isna()
+        ].drop_duplicates(subset=["kode_emiten"])
 
         eks_sehat_txt = (
             ", ".join(
@@ -849,14 +948,14 @@ def render() -> None:
             else "Tidak ada"
         )
         sample_delist = (
-            ", ".join(df_delist["kode_emiten"].dropna().astype(str).unique().tolist()[:12])
+            ", ".join(
+                df_delist["kode_emiten"].dropna().astype(str).unique().tolist()[:12]
+            )
             if not df_delist.empty
             else "Tidak ada"
         )
 
-        ai_cache_key = (
-            f"reg_ai_brief_v3|{selected_rentang}|{selected_kat_ojk}|{selected_satker}|{selected_sinyal}"
-        )
+        ai_cache_key = f"reg_ai_brief_v3|{selected_rentang}|{selected_kat_ojk}|{selected_satker}|{selected_sinyal}"
         prompt = f"""Kamu adalah Senior Regulatory Intelligence & B2B Risk Strategist di PLN Icon Plus.
 Susun ringkasan dampak aturan OJK dan radar peluang/risiko bisnis yang ringkas, padat, dan langsung dipahami pembaca non-finansial. Gunakan HANYA angka & nama perusahaan dari data di bawah.
 
@@ -903,7 +1002,7 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
 
     st.divider()
 
-# ------------------------------------------------------------------------
+    # ------------------------------------------------------------------------
     # 4. PANEL BAWAH: RADAR AKSI PERUSAHAAN DI BURSA (IDX) — 1 TABEL TERPADU
     # ------------------------------------------------------------------------
     st.subheader(f"📊 Radar Aksi Perusahaan di Bursa ({len(df_ca_filt)} Aksi Tercatat)")
@@ -961,10 +1060,18 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
         if q_ca.strip():
             kw_ca = q_ca.strip()
             df_ca_detail = df_ca_detail[
-                df_ca_detail["kode_emiten"].fillna("").str.contains(kw_ca, case=False, regex=False)
-                | df_ca_detail["nama_perusahaan"].fillna("").str.contains(kw_ca, case=False, regex=False)
-                | df_ca_detail["sektor_nama"].fillna("").str.contains(kw_ca, case=False, regex=False)
-                | df_ca_detail["jenis_tindakan"].fillna("").str.contains(kw_ca, case=False, regex=False)
+                df_ca_detail["kode_emiten"]
+                .fillna("")
+                .str.contains(kw_ca, case=False, regex=False)
+                | df_ca_detail["nama_perusahaan"]
+                .fillna("")
+                .str.contains(kw_ca, case=False, regex=False)
+                | df_ca_detail["sektor_nama"]
+                .fillna("")
+                .str.contains(kw_ca, case=False, regex=False)
+                | df_ca_detail["jenis_tindakan"]
+                .fillna("")
+                .str.contains(kw_ca, case=False, regex=False)
             ]
 
         df_ca_detail = df_ca_detail.sort_values(
@@ -973,7 +1080,9 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
             na_position="last",
         )
 
-        matched_emiten = int(df_ca_detail.loc[df_ca_detail["terhubung_lk"], "kode_emiten"].nunique())
+        matched_emiten = int(
+            df_ca_detail.loc[df_ca_detail["terhubung_lk"], "kode_emiten"].nunique()
+        )
         rentang_str = _fmt_date_range_compact(df_ca_detail["tanggal_pencatatan"])
         st.caption(
             f"Menampilkan **{len(df_ca_detail)} aksi** ({rentang_str}) · "
@@ -981,7 +1090,9 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
         )
 
         if df_ca_detail.empty:
-            st.info("Tidak ada aksi perusahaan yang cocok dengan pencarian/filter saat ini.")
+            st.info(
+                "Tidak ada aksi perusahaan yang cocok dengan pencarian/filter saat ini."
+            )
         else:
             detail_display = pd.DataFrame(
                 {
@@ -991,12 +1102,12 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
                     "Kode": df_ca_detail["kode_emiten"],
                     "Nama Perusahaan": df_ca_detail["nama_perusahaan"].fillna("—"),
                     "Sektor": df_ca_detail["sektor_nama"].fillna("—"),
-                    "Kategori Sinyal": df_ca_detail["kategori_sinyal"].map(SINYAL_FRIENDLY_LABEL).fillna(
-                        df_ca_detail["kategori_sinyal"]
-                    ),
-                    "Jenis Aksi": df_ca_detail["jenis_tindakan"].map(TINDAKAN_SHORT).fillna(
-                        df_ca_detail["jenis_tindakan"]
-                    ),
+                    "Kategori Sinyal": df_ca_detail["kategori_sinyal"]
+                    .map(SINYAL_FRIENDLY_LABEL)
+                    .fillna(df_ca_detail["kategori_sinyal"]),
+                    "Jenis Aksi": df_ca_detail["jenis_tindakan"]
+                    .map(TINDAKAN_SHORT)
+                    .fillna(df_ca_detail["jenis_tindakan"]),
                     "Jumlah Saham": df_ca_detail["jumlah_saham"],
                     "Status Keuangan": df_ca_detail["financial_health_flag"]
                     .map(HEALTH_BADGE_MAP)
@@ -1007,16 +1118,24 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
 
             st.dataframe(
                 detail_display,
+                use_container_width=True,
                 hide_index=True,
-                width="stretch",
-                height=380,
                 column_config={
-                    "Jumlah Saham": st.column_config.NumberColumn("Jumlah Saham", format="%,.0f"),
-                    "Status Keuangan": st.column_config.TextColumn(
-                        "Status Keuangan",
-                        help="Sehat: Modal > 0 & Utang ≤ 2x modal (DER ≤ 2) | Utang Tinggi: Total utang > 2x modal (DER > 2) | Modal Minus: Total utang melebihi aset (Ekuitas ≤ 0).",
+                    "Tanggal": st.column_config.TextColumn("Tgl", width=80),
+                    "Kode": st.column_config.TextColumn("Kode", width=60),
+                    "Nama Perusahaan": st.column_config.TextColumn(
+                        "Perusahaan", width=180
                     ),
-                    "Laporan Keuangan": st.column_config.LinkColumn("Laporan Keuangan", display_text="Buka ↗"),
+                    "Sektor": st.column_config.TextColumn("Sektor", width=115),
+                    "Kategori Sinyal": st.column_config.TextColumn("Sinyal", width=155),
+                    "Jenis Aksi": st.column_config.TextColumn("Aksi", width=105),
+                    "Jumlah Saham": st.column_config.NumberColumn(
+                        "Jml Saham", width=105
+                    ),
+                    "Status Keuangan": st.column_config.TextColumn("Status", width=105),
+                    "Laporan Keuangan": st.column_config.LinkColumn(
+                        "Laporan", display_text="Buka ↗", width=70
+                    ),
                 },
             )
 
