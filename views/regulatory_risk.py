@@ -12,20 +12,8 @@ from utils.ui import (
 )
 
 # ============================================================================
-# QUERY DEFINITIONS (SILVER VIEW + FALLBACK CTE IDENTIK SAAT PRA-MIGRASI)
+# QUERY DEFINITIONS (SILVER VIEWS)
 # ============================================================================
-VIEW_CHECK_SQL = """
-    SELECT table_name
-    FROM information_schema.views
-    WHERE table_schema = 'public'
-      AND table_name IN (
-          'silver_ojk_pengumuman',
-          'silver_ojk_rancangan_regulasi',
-          'silver_idx_corporate_actions',
-          'silver_idx_financials_idr'
-      )
-"""
-
 OJK_PENGUMUMAN_SILVER_SQL = """
     SELECT
         id,
@@ -36,27 +24,6 @@ OJK_PENGUMUMAN_SILVER_SQL = """
         link_lampiran,
         isi_teks
     FROM public.silver_ojk_pengumuman
-    ORDER BY tanggal_rilis DESC NULLS LAST, id DESC
-"""
-
-OJK_PENGUMUMAN_FALLBACK_SQL = r"""
-    SELECT
-        id,
-        tanggal_rilis,
-        judul,
-        CASE
-            WHEN judul ~* '(cabut izin|sanksi administratif|perintah tindakan tertentu|pembubaran|penolakan permohonan)'
-                THEN 'Red Flag (Sanksi / Cabut Izin / Tutup)'
-            WHEN judul ~* '(perubahan nama|pemberlakuk?an izin|penetapan penggunaan izin)'
-                THEN 'Update Entitas (Rebranding)'
-            WHEN judul ~* '(pemberian izin usaha|pengesahan pembentukan)'
-                THEN 'Prospek Baru (Izin Usaha Baru)'
-            ELSE 'Lainnya'
-        END AS kategori_pengumuman,
-        link_halaman,
-        link_lampiran,
-        isi_teks
-    FROM public.ojk_pengumuman
     ORDER BY tanggal_rilis DESC NULLS LAST, id DESC
 """
 
@@ -71,28 +38,6 @@ OJK_REGULASI_SILVER_SQL = """
         link_lampiran,
         isi_teks
     FROM public.silver_ojk_rancangan_regulasi
-    ORDER BY tanggal_rilis DESC NULLS LAST, id DESC
-"""
-
-OJK_REGULASI_FALLBACK_SQL = """
-    SELECT
-        id,
-        tanggal_rilis,
-        TRIM(satker) AS satker,
-        CASE TRIM(satker)
-            WHEN 'PPDP' THEN 'Asuransi, Penjaminan & Dana Pensiun'
-            WHEN 'PVML' THEN 'Pembiayaan, Modal Ventura, Pergadaian & LKM'
-            WHEN 'Pasar Modal' THEN 'Emiten, Manajer Investasi & Sekuritas'
-            WHEN 'Perbankan' THEN 'Bank Umum & BPR/BPRS'
-            WHEN 'ITSK' THEN 'Fintech, Inovasi Teknologi & Aset Kripto'
-            WHEN 'EPK' THEN 'Edukasi & Pelindungan Konsumen'
-            ELSE 'Lintas Sektor / Konglomerasi Keuangan'
-        END AS target_industri,
-        judul,
-        link_halaman,
-        link_lampiran,
-        isi_teks
-    FROM public.ojk_rancangan_regulasi
     ORDER BY tanggal_rilis DESC NULLS LAST, id DESC
 """
 
@@ -124,74 +69,6 @@ CORP_ACTION_SILVER_SQL = """
         lf.der_ratio,
         lf.link_sumber
     FROM public.silver_idx_corporate_actions ca
-    LEFT JOIN latest_fin lf
-        ON UPPER(TRIM(ca.kode_emiten)) = UPPER(TRIM(lf.kode_emiten))
-    ORDER BY ca.tanggal_pencatatan DESC NULLS LAST, ca.id DESC
-"""
-
-CORP_ACTION_FALLBACK_SQL = """
-    WITH ca AS (
-        SELECT
-            id,
-            kode_emiten,
-            tanggal_pencatatan,
-            jenis_tindakan,
-            CASE
-                WHEN jenis_tindakan IN (
-                    'Warrant',
-                    'Preemptive Rights',
-                    'Non-Preemptive Rights',
-                    'Mandatory Convertible Bond'
-                ) THEN 'Sinyal Ekspansi / Pendanaan'
-                WHEN jenis_tindakan IN ('Delisting', 'Partial Delisting')
-                    THEN 'Risiko Tinggi (Delisting)'
-                WHEN jenis_tindakan = 'Stock Split'
-                    THEN 'Aksi Likuiditas Pasar'
-                ELSE 'Lainnya'
-            END AS kategori_sinyal,
-            jumlah_saham,
-            jumlah_saham_setelah_tindakan
-        FROM public.idx_corporate_actions
-    ),
-    latest_fin AS (
-        SELECT DISTINCT ON (kode_emiten)
-            kode_emiten,
-            nama_perusahaan,
-            CASE
-                WHEN sektor LIKE '%. %' THEN TRIM(SUBSTRING(sektor FROM POSITION('. ' IN sektor) + 2))
-                ELSE TRIM(sektor)
-            END AS sektor_nama,
-            tanggal_laporan,
-            CASE
-                WHEN total_ekuitas_current <= 0 THEN 'Defisiensi Modal (High Risk)'
-                WHEN (total_liabilitas_current / NULLIF(total_ekuitas_current, 0)) > 2.0
-                    THEN 'High Leverage (DER > 2)'
-                ELSE 'Sehat'
-            END AS financial_health_flag,
-            CASE
-                WHEN total_ekuitas_current > 0
-                    THEN ROUND((total_liabilitas_current / total_ekuitas_current)::numeric, 2)
-                ELSE NULL
-            END AS der_ratio,
-            link_sumber
-        FROM public.idx_financial_statements
-        ORDER BY kode_emiten, tanggal_laporan DESC NULLS LAST
-    )
-    SELECT
-        ca.id,
-        ca.kode_emiten,
-        ca.tanggal_pencatatan,
-        ca.jenis_tindakan,
-        ca.kategori_sinyal,
-        ca.jumlah_saham,
-        ca.jumlah_saham_setelah_tindakan,
-        lf.nama_perusahaan,
-        lf.sektor_nama,
-        lf.tanggal_laporan,
-        lf.financial_health_flag,
-        lf.der_ratio,
-        lf.link_sumber
-    FROM ca
     LEFT JOIN latest_fin lf
         ON UPPER(TRIM(ca.kode_emiten)) = UPPER(TRIM(lf.kode_emiten))
     ORDER BY ca.tanggal_pencatatan DESC NULLS LAST, ca.id DESC
@@ -591,7 +468,7 @@ def render() -> None:
                 else "Tidak Ada Peringatan"
             ),
             accent="red" if len(df_redflag) > 0 else "green",
-            tooltip="Pengumuman resmi OJK terkait sanksi administratif, perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha.",
+            tooltip="Pengumuman resmi OJK terkait sanksi (administratif/pembatasan usaha), perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha.",
         )
     with k3:
         render_kpi_card(
@@ -694,7 +571,7 @@ def render() -> None:
             )
             st.dataframe(
                 feed_display,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 column_config={
                     "Tanggal": st.column_config.TextColumn("Tanggal", width=85),
@@ -1111,14 +988,14 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
                     "Jumlah Saham": df_ca_detail["jumlah_saham"],
                     "Status Keuangan": df_ca_detail["financial_health_flag"]
                     .map(HEALTH_BADGE_MAP)
-                    .fillna("⚪ Data Keuangan Belum Tersedia"),
+                    .fillna("⚪ Belum Ada"),
                     "Laporan Keuangan": df_ca_detail["link_sumber"],
                 }
             )
 
             st.dataframe(
                 detail_display,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 column_config={
                     "Tanggal": st.column_config.TextColumn("Tgl", width=80),
