@@ -1007,7 +1007,10 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
                     "Kategori Sinyal": st.column_config.TextColumn("Sinyal", width=155),
                     "Jenis Aksi": st.column_config.TextColumn("Aksi", width=105),
                     "Jumlah Saham": st.column_config.NumberColumn(
-                        "Jml Saham", width=105
+                        "Jml Saham (Lbr)",
+                        width=130,
+                        format="localized",
+                        help="Jumlah lembar saham terkait aksi korporasi (satuan lembar, bukan lot atau rupiah).",
                     ),
                     "Status Keuangan": st.column_config.TextColumn("Status", width=105),
                     "Laporan Keuangan": st.column_config.LinkColumn(
@@ -1016,9 +1019,33 @@ Susun output dalam PERSIS 4 bagian ringkas ini:
                 },
             )
 
-        st.caption(
-            "**Kriteria Status Keuangan (berdasarkan Neraca IDX):** "
-            "🟢 **Sehat** = modal positif & total utang ≤ 2x modal (DER ≤ 2,0) · "
-            "🟡 **Utang Tinggi** = total utang > 2x modal (DER > 2,0) · "
-            "🔴 **Modal Minus** = total utang melebihi aset (Ekuitas ≤ 0)."
-        )
+        note_left, note_right = st.columns(2, gap="large")
+        with note_left:
+            st.markdown(
+                """
+                <div style="font-size: 0.85rem; line-height: 1.6; font-weight: 500; opacity: 1; margin-top: 6px;">
+                    <div style="font-weight: 700; margin-bottom: 4px;">Kriteria Status Keuangan (Neraca IDX):</div>
+                    <ul style="margin: 0; padding-left: 18px;">
+                        <li style="margin-bottom: 2px;">🟢 <b>Sehat:</b> Modal positif &amp; total utang ≤ 2x modal (DER ≤ 2,0)</li>
+                        <li style="margin-bottom: 2px;">🟡 <b>Utang Tinggi:</b> Total utang &gt; 2x modal (DER &gt; 2,0)</li>
+                        <li style="margin-bottom: 2px;">🔴 <b>Modal Minus:</b> Total utang melebihi aset (Ekuitas ≤ 0)</li>
+                        <li>⚪ <b>Belum Ada:</b> Belum terhubung dengan Laporan Keuangan IDX</li>
+                    </ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with note_right:
+            st.markdown(
+                """
+                <div style="font-size: 0.85rem; line-height: 1.6; font-weight: 500; opacity: 1; margin-top: 6px;">
+                    <div style="font-weight: 700; margin-bottom: 4px;">Catatan Data Aksi Bursa:</div>
+                    <ul style="margin: 0; padding-left: 18px;">
+                        <li style="margin-bottom: 2px;"><b>Jml Saham (Lbr):</b> Satuan lembar saham (bukan lot atau rupiah)</li>
+                        <li style="margin-bottom: 2px;"><b>Nilai 0 pada Jml Saham:</b> Wajar pada aksi <b>Keluar Bursa</b> &amp; <b>Obligasi Konversi</b> karena tidak ada pencatatan tambahan lembar saham baru</li>
+                        <li><b>Tanda — / None:</b> Detail perusahaan, sektor, atau tautan laporan keuangan belum tersedia di data IDX (termasuk emiten <i>delisting</i>)</li>
+                    </ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )

@@ -933,10 +933,33 @@ Susun output dalam PERSIS 3 bagian berikut:
             },
         )
 
-        st.caption(
-            "**Keterangan Metrik & Kriteria Status Keuangan (dihitung dari Laporan Keuangan IDX):** "
-            "🟢 **Sehat** = Modal positif (Ekuitas > 0) & Rasio Utang (DER = Total Liabilitas / Total Ekuitas) ≤ 2,0x · "
-            "🟡 **Utang Tinggi** = DER > 2,0x · "
-            "🔴 **Modal Minus** = Ekuitas ≤ 0 (utang melebihi total aset). "
-            "**Revenue** = total pendapatan usaha; **Profit** = laba/rugi bersih setelah biaya & pajak."
-        )
+        note_left, note_right = st.columns(2, gap="large")
+        with note_left:
+            st.markdown(
+                """
+                <div style="font-size: 0.85rem; line-height: 1.6; font-weight: 500; opacity: 1; margin-top: 6px;">
+                    <div style="font-weight: 700; margin-bottom: 4px;">Kriteria Status Keuangan (Neraca IDX):</div>
+                    <ul style="margin: 0; padding-left: 18px;">
+                        <li style="margin-bottom: 2px;">🟢 <b>Sehat:</b> Modal positif (Ekuitas &gt; 0) &amp; Rasio Utang (DER) ≤ 2,0x</li>
+                        <li style="margin-bottom: 2px;">🟡 <b>Utang Tinggi:</b> Total utang melebihi 2x modal (DER &gt; 2,0x)</li>
+                        <li>🔴 <b>Modal Minus:</b> Ekuitas ≤ 0 (total utang melebihi total aset)</li>
+                    </ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with note_right:
+            st.markdown(
+                """
+                <div style="font-size: 0.85rem; line-height: 1.6; font-weight: 500; opacity: 1; margin-top: 6px;">
+                    <div style="font-weight: 700; margin-bottom: 4px;">Keterangan Metrik Tabel:</div>
+                    <ul style="margin: 0; padding-left: 18px;">
+                        <li style="margin-bottom: 2px;"><b>Revenue (Rp T):</b> Total pendapatan usaha dalam triliun rupiah (laporan USD dikonversi ke IDR)</li>
+                        <li style="margin-bottom: 2px;"><b>Pertumbuhan Rev.:</b> Persentase perubahan omzet dibanding periode pembanding (+ tumbuh, − turun)</li>
+                        <li style="margin-bottom: 2px;"><b>Profit (Rp T):</b> Laba/rugi bersih setelah seluruh biaya dan pajak</li>
+                        <li><b>Rasio Utang (DER):</b> Total Liabilitas ÷ Total Ekuitas (semakin rendah semakin aman)</li>
+                    </ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
