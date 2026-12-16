@@ -473,7 +473,7 @@ def _short_text(text_val: Any, max_len: int = 58) -> str:
     return s[: max_len - 1].rstrip() + "…"
 
 
-def _calc_axis_layout(series: pd.Series) -> tuple[list[float], float]:
+def _calc_axis_layout(series: pd.Series, high_mult: float = 1.56) -> tuple[list[float], float]:
     """Hitung range sumbu X dan titik tengah visual agar label sumbu pas di tengah tick."""
     import math
 
@@ -483,7 +483,7 @@ def _calc_axis_layout(series: pd.Series) -> tuple[list[float], float]:
     mn = float(valid.min())
     mx = float(valid.max())
     x_low = min(0.0, mn * 1.35)
-    x_high = mx * 1.56 if mx > 0 else max(5.0, abs(mn) * 0.25)
+    x_high = mx * high_mult if mx > 0 else max(5.0, abs(mn) * 0.25)
 
     if mx > 0 and mn >= 0:
         raw_step = x_high / 4.0
@@ -524,7 +524,7 @@ def _format_risk_der(flag: str, der_val: Any) -> str:
         return f"{float(der_val):.2f}x".replace(".", ",")
     if "Defisiensi" in flag or "Modal Minus" in flag:
         return "Ekuitas ≤ 0 (N/A)"
-    return "Tanpa LK Q1"
+    return "Belum Ada LK IDX"
 
 def _render_risk_grid_4col(cards: list[tuple[str, str, str, str]]) -> None:
     """Render 4 kartu risiko dalam 1 baris penuh (4 kolom sejajar full-width)."""
@@ -1191,6 +1191,9 @@ def _render_ai_executive_panel(
 
     with st.container(border=True):
         st.markdown("#### ✨ AI Executive Summary (Lintas Sektor)")
+        st.caption(
+            "Pilih sudut pandang analisis lalu klik Generate untuk merangkum peluang, kinerja emiten, dan risiko lintas sektor secara otomatis (on-demand)."
+        )
 
         ctrl_mode, ctrl_btn = st.columns([2.2, 1.0], vertical_alignment="center")
         with ctrl_mode:
@@ -1636,7 +1639,7 @@ def render() -> None:
     # Kiri: Top 5 Sektor Kredit Usaha Tumbuh Tercepat (BI SEKI)
     # Kiri: Top 5 Sektor Kredit Usaha Tumbuh Tercepat (BI SEKI)
     with opp_left:
-        with st.container(border=True, height=405):
+        with st.container(border=True, height=410):
             st.markdown(
                 f'<div style="min-height:40px;display:flex;align-items:center;'
                 f'font-size:1.0rem;font-weight:700;color:var(--sg-text);line-height:1.25;">'
@@ -1663,7 +1666,7 @@ def render() -> None:
                     lambda r: f"{r['yoy_growth_pct']:+.1f}% (Rp {r['kredit_triliun_rp']:,.1f} T)",
                     axis=1,
                 )
-                bi_x_range, bi_x_mid = _calc_axis_layout(plot_kbli["yoy_growth_pct"])
+                bi_x_range, bi_x_mid = _calc_axis_layout(plot_kbli["yoy_growth_pct"], high_mult=1.4)
 
                 fig_bi = px.bar(
                     plot_kbli,
@@ -1676,6 +1679,7 @@ def render() -> None:
                     color_continuous_scale=[COLORS["blue"], COLORS["green"]],
                 )
                 fig_bi.update_traces(
+                    width=0.52,
                     textposition="outside",
                     cliponaxis=False,
                     hovertemplate=(
@@ -1688,6 +1692,7 @@ def render() -> None:
                 fig_bi.update_layout(
                     font=dict(size=11, color=title_col),
                     height=290,
+                    bargap=0.45,
                     margin=dict(l=8, r=16, t=10, b=48),
                     xaxis=dict(
                         title=dict(text=""),
@@ -1715,8 +1720,8 @@ def render() -> None:
 
     # Kanan: Top 5 Sektor Investasi BKPM (Judul utuh, tinggi & warna seragam dengan kiri)
     with opp_right:
-        with st.container(border=True, height=405):
-            bk_hdr, bk_mode = st.columns([1.35, 1.0], vertical_alignment="center")
+        with st.container(border=True, height=410):
+            bk_hdr, bk_mode = st.columns([1.2, 1.0], vertical_alignment="center")
             with bk_hdr:
                 st.markdown(
                     f'<div style="min-height:40px;display:flex;align-items:center;'
@@ -1729,7 +1734,7 @@ def render() -> None:
                 bkpm_metric_mode = (
                     st.segmented_control(
                         "Urutkan Investasi",
-                        options=["Nilai (Rp T)", "Tumbuh (% QoQ)"],
+                        options=["Nilai (Rp T)", "Tumbuh (%)"],
                         default="Nilai (Rp T)",
                         label_visibility="collapsed",
                         width="stretch",
@@ -1790,7 +1795,7 @@ def render() -> None:
                     )
                     plot_bkpm["extra_hover"] = plot_bkpm["cur_t"].apply(lambda v: f"{v:,.2f} T")
 
-                bk_x_range, bk_x_mid = _calc_axis_layout(plot_bkpm[x_col])
+                bk_x_range, bk_x_mid = _calc_axis_layout(plot_bkpm[x_col], high_mult=1.55)
 
                 fig_bkpm = px.bar(
                     plot_bkpm,
@@ -1803,6 +1808,7 @@ def render() -> None:
                     color_continuous_scale=[COLORS["blue"], COLORS["green"]],
                 )
                 fig_bkpm.update_traces(
+                    width=0.52,
                     textposition="outside",
                     cliponaxis=False,
                     hovertemplate=hover_tpl,
@@ -1811,6 +1817,7 @@ def render() -> None:
                 fig_bkpm.update_layout(
                     font=dict(size=11, color=title_col),
                     height=290,
+                    bargap=0.45,
                     margin=dict(l=8, r=16, t=10, b=48),
                     xaxis=dict(
                         title=dict(text=""),
@@ -1873,7 +1880,7 @@ def render() -> None:
                 disp_sec,
                 hide_index=True,
                 width="stretch",
-                height=min(420, 42 + 36 * len(disp_sec)),
+                height=48 + 35 * max(len(disp_sec), 1),
                 column_config={
                     "Sektor (IDX)": st.column_config.TextColumn("Sektor (IDX)", width="medium"),
                     "Total Emiten": st.column_config.NumberColumn("Total Emiten", format="%d", width="small"),
@@ -1907,8 +1914,8 @@ def render() -> None:
             _render_note_box(
                 [
                     "<strong>Cara baca Porsi Sehat:</strong> Contoh <em>80% (93 sehat)</em> pada kolom <em>Total Emiten = 117</em> berarti 93 dari 117 perusahaan di sektor tersebut kondisi keuangannya sehat.",
-                    "<strong>Kriteria Perusahaan Sehat (dari Neraca IDX):</strong> Punya <strong>modal bersih positif</strong> (total aset lebih besar daripada total utang / Ekuitas &gt; 0) <strong>dan total utang maksimal 2x modal sendiri</strong> (DER ≤ 2,0x).",
-                    "<strong>Klasifikasi &amp; Kurs:</strong> Menggunakan 11 sektor resmi BEI (IDX-IC); seluruh nilai dalam Rupiah (kurs acuan USD: Mar 2026 Rp 16.993 | Jun 2026 Rp 17.708).",
+                    "<strong>Kriteria Perusahaan Sehat (dari Neraca IDX):</strong> Punya <strong>modal bersih positif</strong> (total aset lebih besar daripada total utang / Ekuitas &gt; 0) <strong>dan total utang maksimal 2x modal sendiri</strong> (DER ≤ 2,0x). Contoh: modal Rp 100 M &amp; utang Rp 150 M → DER 1,5x = <em>Sehat</em>; utang Rp 250 M → DER 2,5x = <em>Utang Tinggi</em>; utang melebihi aset → Ekuitas ≤ 0 = <em>Modal Minus</em>.",
+                    "<strong>Klasifikasi &amp; Kurs:</strong> Menggunakan 11 sektor resmi BEI (IDX-IC); seluruh nilai dalam Rupiah. Untuk emiten yang melaporkan dalam USD, dipakai 2 kurs acuan sesuai tanggal laporan keuangan masing-masing emiten (Mar 2026: Rp 16.993 | Jun 2026: Rp 17.708).",
                 ]
             )
 
@@ -1993,7 +2000,7 @@ def render() -> None:
                 risk_rows.append(
                     {
                         "Kode": r["kode_emiten"],
-                        "Perusahaan": r["nama_perusahaan"] if has_lk else "Tidak tersedia (Tanpa LK Q1)",
+                        "Perusahaan": r["nama_perusahaan"] if has_lk else "Tidak tersedia (Belum Ada LK IDX)",
                         "Sektor": r["sektor_nama"] if pd.notna(r["sektor_nama"]) else "—",
                         "Kategori": "Delisting",
                         "Sinyal Risiko": f"🔴 {r['jenis_tindakan']}",
@@ -2070,15 +2077,27 @@ def render() -> None:
                     "DER": st.column_config.TextColumn(
                         "DER",
                         width="small",
-                        help="Rasio Utang terhadap Modal. Untuk emiten Modal Minus (Ekuitas ≤ 0), DER tidak relevan dihitung; untuk Delisting tanpa laporan Q1, data tidak tersedia.",
+                        help="Rasio Utang terhadap Modal. Untuk emiten Modal Minus (Ekuitas ≤ 0), DER tidak relevan dihitung; untuk Delisting yang belum memiliki laporan keuangan IDX, data tidak tersedia.",
                     ),
                 },
             )
-            _render_note_box(
-                [
-                    "<strong>Ekuitas ≤ 0 (N/A):</strong> Rasio DER tidak dihitung karena modal bersih perusahaan bernilai negatif/nol.",
-                    "<strong>Tanpa LK Q1:</strong> Emiten yang keluar bursa (Delisting) tidak memiliki laporan keuangan Q1 2026 di basis data IDX.",
-                ]
+            risk_note_items = [
+                "<strong>Pratinjau Tabel:</strong> Tabel menampilkan pratinjau hingga 25 emiten per tab/kategori (jumlah total tertera di judul tab filter di atas).",
+                "<strong>Delisting vs Partial Delisting:</strong> <em>Delisting</em> berarti penghapusan pencatatan seluruh saham emiten dari bursa (keluar penuh dari BEI), sedangkan <em>Partial Delisting</em> berarti penghapusan hanya atas sebagian seri atau jumlah efek tertentu sementara emiten masih tercatat.",
+                "<strong>Modal Minus &amp; Utang Tinggi:</strong> <em>Modal Minus</em> (Ekuitas ≤ 0) terjadi ketika total utang melebihi seluruh aset sehingga rasio DER tidak relevan dihitung (<em>Ekuitas ≤ 0 (N/A)</em>). <em>Utang Tinggi</em> berarti rasio utang terhadap modal melebihi 2,0x (DER &gt; 2,0x).",
+                "<strong>&quot;Tidak tersedia&quot; / &quot;—&quot; (Belum Ada LK IDX):</strong> Menunjukkan emiten tersebut (umumnya berstatus Delisting atau efek tertentu) belum memiliki laporan keuangan di basis data IDX sehingga nama perusahaan, sektor, dan rasio DER tidak tersedia.",
+            ]
+            risk_note_li = "".join(
+                f'<li style="margin:3px 0;line-height:1.5;opacity:1;font-weight:500;">{line}</li>'
+                for line in risk_note_items
+            )
+            st.markdown(
+                '<div style="background:var(--sg-surface);border:1px solid var(--sg-border);'
+                'border-radius:10px;padding:12px 16px;margin:14px 4px 10px 4px;'
+                'color:var(--sg-text);font-size:0.85rem;opacity:1;font-weight:500;">'
+                f'<ul style="margin:0;padding-left:18px;opacity:1;font-weight:500;">{risk_note_li}</ul>'
+                "</div>",
+                unsafe_allow_html=True,
             )
 
     st.divider()
