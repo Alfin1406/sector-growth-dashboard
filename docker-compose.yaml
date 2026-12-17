@@ -1,0 +1,14 @@
+services:
+  alfn-web:
+    build: .
+    container_name: alfn-web
+    restart: unless-stopped
+    env_file:
+      - ${HOME}/apps/alfn-secrets/.env
+    networks:
+      - tunnel-net
+
+networks:
+  tunnel-net:
+    external: true
+    name: ragicon-icrs_icrs-net

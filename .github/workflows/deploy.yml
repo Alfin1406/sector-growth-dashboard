@@ -1,0 +1,16 @@
+name: Deploy ALFN Web
+
+on:
+  push:
+    branches: [ "develop" ]
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Tarik kode terbaru dan rebuild container
+        run: |
+          cd ~/apps/alfn-web
+          git pull origin develop
+          docker compose up -d --build
+          docker image prune -f

@@ -1,6 +1,6 @@
 import streamlit as st
 
-from utils.ui import inject_global_css
+from utils.ui import inject_global_css, render_theme_toggle
 from views import (
     macro_corporate,
     news_intelligence,
@@ -15,6 +15,10 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+with st.sidebar:
+    st.caption("Sector Growth & Market Intelligence")
+    render_theme_toggle()
 
 inject_global_css()
 
@@ -51,9 +55,6 @@ pages = [
         url_path="news-intelligence",
     ),
 ]
-
-with st.sidebar:
-    st.caption("Sector Growth & Market Intelligence")
 
 pg = st.navigation(pages)
 pg.run()
