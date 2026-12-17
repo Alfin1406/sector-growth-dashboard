@@ -285,39 +285,55 @@ TRADE_TOP_HS2_SQL = """
     LIMIT 1
 """
 
+# Rekrutmen: angka disamakan dengan halaman Talent & Trade Activity
+# (Job Portals + Career Pages berstatus OPEN, sektor = sektor industri perusahaan).
 TALENT_SUMMARY_SQL = """
+    WITH vacancies AS (
+        SELECT TRIM(company) AS company, 'Job Portal'::text AS channel
+        FROM public.silver_arza_job_portals
+        WHERE company IS NOT NULL AND TRIM(company) <> ''
+        UNION ALL
+        SELECT TRIM(company) AS company, 'Career Page'::text AS channel
+        FROM public.silver_arza_career_pages
+        WHERE UPPER(TRIM(COALESCE(status_clean, ''))) = 'OPEN'
+          AND company IS NOT NULL AND TRIM(company) <> ''
+    )
     SELECT
-        (SELECT COUNT(*)::int
-         FROM public.silver_arza_job_portals
-         WHERE company IS NOT NULL AND TRIM(company) <> '') AS total_job_portals,
-        (SELECT COUNT(DISTINCT TRIM(company))::int
-         FROM public.silver_arza_job_portals
-         WHERE company IS NOT NULL AND TRIM(company) <> '') AS total_job_companies,
-        (SELECT COUNT(*)::int
-         FROM public.silver_arza_career_pages
-         WHERE UPPER(TRIM(COALESCE(status_clean, ''))) = 'OPEN') AS career_open_count,
-        (SELECT COUNT(DISTINCT TRIM(company))::int
-         FROM public.silver_arza_career_pages
-         WHERE UPPER(TRIM(COALESCE(status_clean, ''))) = 'OPEN'
-           AND company IS NOT NULL AND TRIM(company) <> '') AS career_open_companies
+        COUNT(*)::int AS total_lowongan,
+        COUNT(DISTINCT company)::int AS total_perusahaan,
+        COUNT(*) FILTER (WHERE channel = 'Career Page')::int AS career_open_count
+    FROM vacancies
 """
 
 TALENT_TOP_SECTOR_SQL = """
-    SELECT
-        TRIM(sector) AS sector,
-        COUNT(*)::int AS total_lowongan
-    FROM public.silver_arza_job_portals
-    WHERE company IS NOT NULL
-      AND TRIM(company) <> ''
-      AND sector IS NOT NULL
-      AND TRIM(sector) <> ''
-      AND LOWER(TRIM(sector)) NOT IN (
-          'nan', 'none', 'null', 'n/a', 'na', 'unknown', 'other',
-          'tidak diketahui', '-'
+    WITH vacancy_sectors AS (
+        SELECT TRIM(sector) AS sector
+        FROM public.silver_arza_job_portals
+        WHERE company IS NOT NULL AND TRIM(company) <> ''
+        UNION ALL
+        SELECT
+            CASE LOWER(TRIM(sector))
+                WHEN 'perbankan' THEN 'Perbankan & Jasa Keuangan'
+                WHEN 'keuangan' THEN 'Perbankan & Jasa Keuangan'
+                WHEN 'banking' THEN 'Perbankan & Jasa Keuangan'
+                WHEN 'manufaktur/kemasan' THEN 'Industri Pengolahan'
+                WHEN 'manufaktur' THEN 'Industri Pengolahan'
+                WHEN 'manufacturing' THEN 'Industri Pengolahan'
+                ELSE TRIM(sector)
+            END AS sector
+        FROM public.silver_arza_career_pages
+        WHERE UPPER(TRIM(COALESCE(status_clean, ''))) = 'OPEN'
+          AND company IS NOT NULL AND TRIM(company) <> ''
+    )
+    SELECT sector, COUNT(*)::int AS total_lowongan
+    FROM vacancy_sectors
+    WHERE sector IS NOT NULL
+      AND sector <> ''
+      AND LOWER(sector) NOT IN (
+          'tidak terklasifikasi', 'tidak dicantumkan', 'other / unclassified'
       )
-      AND LOWER(TRIM(sector)) !~ '(tidak dicantumkan|tidak ditampilkan|lowongan perusahaan|sektor tidak tersedia|not specified|not available)'
-    GROUP BY TRIM(sector)
-    ORDER BY total_lowongan DESC
+    GROUP BY sector
+    ORDER BY total_lowongan DESC, sector
     LIMIT 1
 """
 
@@ -1331,7 +1347,7 @@ def render() -> None:
     render_page_header(
         "🏠 Executive Overview — Sector Growth & Risk Intelligence",
         "Ringkasan lintas sektor untuk membaca peluang proyek, kinerja revenue & profit emiten, serta sinyal risiko utama.",
-        tags=["BKPM", "BI SEKI", "BPS Exim", "IDX", "OJK"],
+        tags=["BKPM", "BI SEKI", "BPS Exim", "Job Portals", "IDX", "OJK"],
     )
 
     snapshot = _load_overview_snapshot()
@@ -1424,7 +1440,7 @@ def render() -> None:
     # 1. BARIS 1 — 5 KARTU KPI BERWARNA + PENJELASAN RAMAH NON-FINANSIAL
     # ------------------------------------------------------------------------
     st.caption("💡 Arahkan kursor ke setiap kartu di bawah untuk melihat penjelasan istilah.")
-    r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
+    r1_c1, r1_c2, r1_c3, r1_c4 = st.columns(4, gap="medium")
 
     bkpm_period = bkpm_metrics["period_label"]
     inv_total = bkpm_metrics["total_t"]
@@ -1547,7 +1563,13 @@ def render() -> None:
                 tooltip=(
                     "Neraca Perdagangan (BPS) = Nilai Ekspor dikurangi Nilai Impor Indonesia pada bulan tersebut "
                     "(dalam Miliar Dolar AS / Billion USD). Surplus berarti nilai ekspor lebih besar daripada impor "
-                    "(aliran devisa masuk bersih dan aktivitas ekspor-impor yang positif)."
+                    "(aliran devisa masuk bersih dan aktivitas ekspor-impor yang positif). "
+                    + (
+                        f"Komoditas ekspor terbesar bulan ini: HS {trade_hs2.iloc[0]['kode_hs']} "
+                        f"({trade_hs2.iloc[0]['deskripsi_hs']})."
+                        if not trade_hs2.empty
+                        else ""
+                    )
                 ),
             )
     else:
@@ -1561,6 +1583,46 @@ def render() -> None:
                 "Data belum tersedia" if not errors["trade"] else "Gagal memuat Trade",
                 accent="slate",
             )
+    # Kartu ke-4: Lowongan Kerja Aktif (Talent & Trade — Job Portals + Career Pages)
+    talent_sum_df = snapshot["talent_sum"]
+    talent_top_df = snapshot["talent_top"]
+    with r1_c4:
+        if not talent_sum_df.empty:
+            kpi_jobs = int(talent_sum_df.iloc[0]["total_lowongan"] or 0)
+            kpi_comp = int(talent_sum_df.iloc[0]["total_perusahaan"] or 0)
+            kpi_career = int(talent_sum_df.iloc[0]["career_open_count"] or 0)
+            kpi_sector = (
+                f"Tersibuk: {_short_text(talent_top_df.iloc[0]['sector'], 26)} "
+                f"({int(talent_top_df.iloc[0]['total_lowongan']):,})"
+                if not talent_top_df.empty
+                else "Job Portals & Career Pages"
+            )
+            render_kpi_card(
+                "Lowongan Kerja Aktif",
+                f"{format_id_number(kpi_jobs, 0)} Lowongan",
+                f"{format_id_number(kpi_comp, 0)} Perusahaan",
+                accent="cyan",
+                subnote=kpi_sector + (" · Nasional" if is_sector_filtered else ""),
+                tooltip=(
+                    "Jumlah lowongan kerja dari Job Portals (Jobnesia & Magenta) dan Career Pages "
+                    f"resmi perusahaan yang masih OPEN ({kpi_career:,} dari Career Pages). "
+                    + (
+                        f"Sektor industri tersibuk: {talent_top_df.iloc[0]['sector']} "
+                        f"({int(talent_top_df.iloc[0]['total_lowongan']):,} lowongan). "
+                        if not talent_top_df.empty
+                        else ""
+                    )
+                    + "Banyaknya lowongan menandakan perusahaan sedang ekspansi dan menambah tenaga kerja."
+                ),
+            )
+        else:
+            render_kpi_card(
+                "Lowongan Kerja Aktif",
+                "—",
+                "Data belum tersedia" if not errors["talent"] else "Gagal memuat Talent",
+                accent="slate",
+            )
+
     st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
 
     r2_c1, r2_c2 = st.columns(2, gap="medium")
@@ -2136,8 +2198,9 @@ def render() -> None:
             f"<strong style='color:var(--sg-text);'>{ojk_redflag_cnt:,} peringatan Red Flag</strong>."
         )
 
-    open_jobs = int(talent_sum.iloc[0]["career_open_count"] or 0) if not talent_sum.empty else 0
-    open_comp = int(talent_sum.iloc[0]["career_open_companies"] or 0) if not talent_sum.empty else 0
+    # Sama dengan halaman Talent & Trade: Job Portals + Career Pages OPEN.
+    open_jobs = int(talent_sum.iloc[0]["total_lowongan"] or 0) if not talent_sum.empty else 0
+    open_comp = int(talent_sum.iloc[0]["total_perusahaan"] or 0) if not talent_sum.empty else 0
     top_hire_sector = (
         f"{talent_top.iloc[0]['sector']} ({int(talent_top.iloc[0]['total_lowongan']):,} lowongan)"
         if not talent_top.empty
@@ -2149,9 +2212,10 @@ def render() -> None:
         else "data komoditas HS2 tersedia"
     )
     talent_finding_html = (
-        f"<strong style='color:var(--sg-text);'>{open_jobs:,} lowongan OPEN</strong> di "
+        f"<strong style='color:var(--sg-text);'>{open_jobs:,} lowongan</strong> dari "
         f"<strong style='color:var(--sg-text);'>{open_comp:,} perusahaan</strong> "
-        f"(tersibuk: {html.escape(top_hire_sector)}) · Ekspor terbesar: {html.escape(top_hs2_txt)}."
+        f"(sektor industri tersibuk: {html.escape(top_hire_sector)}) · "
+        f"Ekspor terbesar: {html.escape(top_hs2_txt)}."
     )
 
     if not news_sum.empty and pd.notna(news_sum.iloc[0]["total_articles"]):
@@ -2235,7 +2299,7 @@ Investasi BKPM ({bkpm_period}): Total {format_rp_triliun(inv_total, 2) if inv_to
 Kredit Usaha BI B2B ({bi_metrics['periode_label']}): Total {format_rp_triliun(bi_metrics['total_t'], 2) if bi_metrics['total_t'] is not None else 'N/A'} ({format_pct(bi_metrics['yoy_pct']) if bi_metrics['yoy_pct'] is not None else 'N/A'} YoY) | Top sektor KBLI: {top_kbli_lines}
 Kesehatan & Kinerja Sektor IDX: {idx_metrics['sehat']} dari {idx_metrics['total']} emiten Sehat ({format_id_number(idx_metrics['sehat_pct'], 0) if idx_metrics['sehat_pct'] is not None else 'N/A'}%), {idx_metrics['profit_pos']} cetak laba, Modal Minus: {idx_metrics['defisiensi']}, Utang Tinggi: {idx_metrics['high_lev']} | Top sektor IDX (Revenue & Profit): {top_idx_sec_lines} | Contoh berisiko: {risk_examples}
 Regulasi OJK & Aksi Bursa (Nasional): Prospek Izin Baru OJK {ojk_prospek_cnt}, Red Flag OJK {ojk_redflag_cnt} dokumen (sanksi administratif/cabut izin), Rancangan Regulasi OJK terbanyak: {ojk_reg_lines}, Sinyal Ekspansi Bursa {ca_ekspansi_cnt}, Delisting {ca_delist_cnt} ({delist_examples})
-Perdagangan & Rekrutmen (Nasional): Neraca Dagang ({trade_period}): {tb_status} ({f'USD {format_id_number(abs(tb_bil), 2)} Miliar' if tb_bil is not None else 'N/A'}), Top HS2: {top_hs2_txt} | Lowongan terbuka: {open_jobs} posisi di {open_comp} perusahaan
+Perdagangan & Rekrutmen (Nasional): Neraca Dagang ({trade_period}): {tb_status} ({f'USD {format_id_number(abs(tb_bil), 2)} Miliar' if tb_bil is not None else 'N/A'}), Top HS2: {top_hs2_txt} | Rekrutmen (Job Portals + Career Pages): {open_jobs} lowongan di {open_comp} perusahaan, sektor industri tersibuk {top_hire_sector}
 Berita: {news_finding_plain}
 """.strip()
 
