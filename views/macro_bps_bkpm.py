@@ -15,14 +15,17 @@ from utils.ui import format_id_number
 # ============================================================
 # KONTRAK DATA SILVER VIEWS
 # ============================================================
-# BPS: silver_bps_sector_timeseries, silver_bps_pdrb_reconciliation
+# BPS: silver_bps_observations, silver_bps_sector_timeseries,
+#      silver_bps_pdrb_reconciliation
 # BKPM: silver_bkpm_investments
 # Semua agregasi utama dilakukan di PostgreSQL, bukan memuat record mentah.
 
 BPS_OPTIONS_SQL = """
     SELECT DISTINCT year
-    FROM public.silver_bps_sector_timeseries
-    WHERE LOWER(BTRIM(frequency)) = 'quarterly'
+    FROM public.silver_bps_observations
+    WHERE variable_id IN (2775, 2776)
+      AND category_type = 'industry'
+      AND LOWER(BTRIM(frequency)) = 'quarterly'
     ORDER BY year DESC
 """
 
@@ -43,37 +46,31 @@ BKPM_SECTORS_SQL = """
     ORDER BY sektor_utama
 """
 
-# Average value per kabupaten/kota, sector group and price basis.
-# This follows the profiling formula in the wireframe deck: AVG(value)
-# by sector_group, with quarterly frequency and an explicit price basis.
+# Average PDRB per kabupaten/kota, 17 business-field categories, and price basis.
+# variable_id 2776 = ADHB; variable_id 2775 = ADHK (verified against BPS observations).
 BPS_SECTOR_AVERAGE_SQL = """
     SELECT
-        CASE
-            WHEN LOWER(BTRIM(sector_group)) LIKE '%primer%' THEN 'Primer'
-            WHEN LOWER(BTRIM(sector_group)) LIKE '%sekunder%' THEN 'Sekunder'
-            WHEN LOWER(BTRIM(sector_group)) LIKE '%tersier%' THEN 'Tersier'
-            ELSE NULL
-        END AS sector_group_display,
+        turvar_id,
+        BTRIM(turvar_label) AS industry_category,
+        sector_group,
         price_basis,
         AVG(value)::numeric AS average_value,
         COUNT(*) AS total_observations,
         COUNT(DISTINCT vervar_id) AS total_regions
-    FROM public.silver_bps_sector_timeseries
+    FROM public.silver_bps_observations
     WHERE year = :year
+      AND variable_id IN (2775, 2776)
+      AND category_type = 'industry'
       AND LOWER(BTRIM(frequency)) = 'quarterly'
+      AND value IS NOT NULL
       AND CASE
           WHEN UPPER(BTRIM(quarter)) IN ('Q1', 'Q2', 'Q3', 'Q4')
           THEN RIGHT(UPPER(BTRIM(quarter)), 1)::INTEGER
           ELSE NULL
       END BETWEEN :start_quarter AND :end_quarter
       AND (:price_basis = 'ADHB & ADHK' OR price_basis = :price_basis)
-      AND (
-          LOWER(BTRIM(sector_group)) LIKE '%primer%'
-          OR LOWER(BTRIM(sector_group)) LIKE '%sekunder%'
-          OR LOWER(BTRIM(sector_group)) LIKE '%tersier%'
-      )
-    GROUP BY 1, price_basis
-    ORDER BY 1, price_basis
+    GROUP BY turvar_id, BTRIM(turvar_label), sector_group, price_basis
+    ORDER BY turvar_id, price_basis
 """
 
 BPS_RECONCILIATION_KPI_SQL = """
@@ -159,67 +156,72 @@ BKPM_SECONDARY_SHARE_SQL = """
 """
 
 BKPM_TREND_SQL = """
-    SELECT
-        year,
-        quarter,
-        source_quarter,
-        status_penanaman_modal,
-        SUM(investasi_rp_juta) / 1000000.0 AS investasi_triliun
-    FROM public.silver_bkpm_investments
-    WHERE period_status = 'VALID'
-      AND year = :year
-      AND quarter BETWEEN :start_quarter AND :end_quarter
-      AND (:status = 'PMA + PMDN' OR status_penanaman_modal = :status)
-      AND (:sector = 'Semua' OR BTRIM(sektor_utama) = :sector)
-    GROUP BY year, quarter, source_quarter, status_penanaman_modal
-    ORDER BY year, quarter, status_penanaman_modal
-"""
-
-BKPM_SECTOR_DISTRIBUTION_SQL = """
-    WITH sector_totals AS (
+    WITH quarterly AS (
         SELECT
             year,
             quarter,
-            source_quarter,
-            CASE
-                WHEN LOWER(BTRIM(sektor_utama)) LIKE '%primer%' THEN 'Primer'
-                WHEN LOWER(BTRIM(sektor_utama)) LIKE '%sekunder%' THEN 'Sekunder'
-                WHEN LOWER(BTRIM(sektor_utama)) LIKE '%tersier%' THEN 'Tersier'
-                ELSE BTRIM(sektor_utama)
-            END AS sektor_utama,
-            SUM(investasi_rp_juta) / 1000000.0 AS investasi_triliun
+            COALESCE(SUM(investasi_rp_juta) FILTER (
+                WHERE status_penanaman_modal = 'PMA'
+            ), 0) / 1000000.0 AS pma_triliun,
+            COALESCE(SUM(investasi_rp_juta) FILTER (
+                WHERE status_penanaman_modal = 'PMDN'
+            ), 0) / 1000000.0 AS pmdn_triliun
+        FROM public.silver_bkpm_investments
+        WHERE period_status = 'VALID'
+          AND year = :year
+          AND quarter BETWEEN :start_quarter AND :end_quarter
+          AND (:sector = 'Semua' OR BTRIM(sektor_utama) = :sector)
+        GROUP BY year, quarter
+    )
+    SELECT year, quarter, series, investasi_triliun
+    FROM quarterly
+    CROSS JOIN LATERAL (
+        VALUES
+            ('PMA', pma_triliun),
+            ('PMDN', pmdn_triliun),
+            ('Total', pma_triliun + pmdn_triliun)
+    ) AS comparison(series, investasi_triliun)
+    ORDER BY year, quarter,
+        CASE series WHEN 'PMA' THEN 1 WHEN 'PMDN' THEN 2 ELSE 3 END
+"""
+
+BKPM_SECTOR_DISTRIBUTION_SQL = """
+    WITH filtered AS (
+        SELECT year, quarter, nama_sektor, investasi_rp_juta
         FROM public.silver_bkpm_investments
         WHERE period_status = 'VALID'
           AND year = :year
           AND quarter BETWEEN :start_quarter AND :end_quarter
           AND (:status = 'PMA + PMDN' OR status_penanaman_modal = :status)
-        GROUP BY
-            year, quarter, source_quarter,
-            CASE
-                WHEN LOWER(BTRIM(sektor_utama)) LIKE '%primer%' THEN 'Primer'
-                WHEN LOWER(BTRIM(sektor_utama)) LIKE '%sekunder%' THEN 'Sekunder'
-                WHEN LOWER(BTRIM(sektor_utama)) LIKE '%tersier%' THEN 'Tersier'
-                ELSE BTRIM(sektor_utama)
-            END
-    )
-    SELECT *
-    FROM (
+          AND (:sector = 'Semua' OR BTRIM(sektor_utama) = :sector)
+    ),
+    subsector_totals AS (
         SELECT
             year,
             quarter,
-            source_quarter,
-            sektor_utama,
-            investasi_triliun,
-            CASE WHEN SUM(investasi_triliun) OVER (PARTITION BY year, quarter) > 0
-                THEN investasi_triliun
-                     / SUM(investasi_triliun) OVER (PARTITION BY year, quarter)
-                     * 100.0
-                ELSE 0
-            END AS share_pct
-        FROM sector_totals
-    ) AS distribution
-    WHERE (:sector = 'Semua' OR sektor_utama = :sector)
-    ORDER BY year, quarter, sektor_utama
+            BTRIM(nama_sektor) AS subsektor,
+            SUM(investasi_rp_juta) / 1000000.0 AS investasi_triliun
+        FROM filtered
+        WHERE NULLIF(BTRIM(nama_sektor), '') IS NOT NULL
+        GROUP BY year, quarter, BTRIM(nama_sektor)
+    ),
+    period_totals AS (
+        SELECT year, quarter,
+               SUM(investasi_rp_juta) / 1000000.0 AS total_investasi_triliun
+        FROM filtered
+        GROUP BY year, quarter
+    )
+    SELECT
+        s.year,
+        s.quarter,
+        s.subsektor,
+        s.investasi_triliun,
+        CASE WHEN t.total_investasi_triliun > 0
+             THEN s.investasi_triliun / t.total_investasi_triliun * 100.0
+             ELSE 0 END AS share_pct
+    FROM subsector_totals s
+    JOIN period_totals t USING (year, quarter)
+    ORDER BY s.year, s.quarter, s.investasi_triliun DESC
 """
 
 # Top 5 is ranked by consecutive-quarter growth, not by absolute investment.
@@ -403,27 +405,33 @@ def _period_choices(periods: pd.DataFrame) -> list[dict[str, int | str]]:
     return choices
 
 
-def _render_top5_card(top5: pd.DataFrame) -> None:
-    with st.container(border=True):
-        st.caption("TOP 5 SUBSEKTOR · PERTUMBUHAN QoQ")
-        if top5.empty:
-            st.markdown("**Belum tersedia**")
-            st.caption("Butuh dua triwulan berurutan dan basis investasi positif.")
-            return
+def _render_top5_chart(top5: pd.DataFrame) -> None:
+    st.markdown("**Top 5 Subsektor · Pertumbuhan QoQ**")
+    if top5.empty:
+        st.info("Belum ada subsektor yang memenuhi kriteria pertumbuhan QoQ.")
+        return
 
-        for rank, (_, row) in enumerate(top5.head(5).iterrows(), start=1):
-            name = html.escape(str(row["subsektor"]))
-            growth = row.get("growth_qoq_pct")
-            growth_text = f"{float(growth):+.1f}%" if pd.notna(growth) else "—"
-            st.markdown(
-                "<div style='display:flex;justify-content:space-between;gap:8px;"
-                "padding:3px 0;border-bottom:1px solid rgba(150,160,190,.15);'>"
-                f"<span style='font-size:.78rem'><b>{rank}.</b> {name}</span>"
-                f"<b style='font-size:.78rem;color:#14b889'>{growth_text}</b>"
-                "</div>",
-                unsafe_allow_html=True,
-            )
+    chart_df = top5[["subsektor", "growth_qoq_pct"]].copy()
+    chart_df["growth_qoq_pct"] = pd.to_numeric(chart_df["growth_qoq_pct"], errors="coerce")
+    chart_df = chart_df.dropna(subset=["growth_qoq_pct"]).sort_values("growth_qoq_pct")
+    if chart_df.empty:
+        st.info("Nilai pertumbuhan subsektor tidak tersedia.")
+        return
 
+    fig = px.bar(
+        chart_df,
+        x="growth_qoq_pct",
+        y="subsektor",
+        orientation="h",
+        text="growth_qoq_pct",
+        color_discrete_sequence=[COLORS["cyan"]],
+        labels={"subsektor": "Subsektor", "growth_qoq_pct": "Pertumbuhan QoQ (%)"},
+    )
+    fig.update_traces(texttemplate="%{x:.1f}%", textposition="outside", cliponaxis=False)
+    _dark_chart(fig, max(300, 58 * len(chart_df) + 80))
+    fig.update_layout(showlegend=False, xaxis_title="Pertumbuhan QoQ (%)", yaxis_title="", margin=dict(l=12, r=48, t=24, b=36))
+    fig.update_yaxes(autorange="reversed")
+    st.plotly_chart(fig, use_container_width=True, key="atha_wire_top5_growth_bar")
 
 def _top5_params(
     year: int,
@@ -609,7 +617,7 @@ def render() -> None:
     # --------------------------------------------------------
     # FOUR KPI CARDS - PPT wireframe order
     # --------------------------------------------------------
-    c1, c2, c3, c4 = st.columns([1.0, 1.0, 1.12, 1.0])
+    c1, c2, c3 = st.columns([1.0, 1.0, 1.0])
 
     pma_value = float(kpi.get("pma_triliun") or 0)
     pmdn_value = float(kpi.get("pmdn_triliun") or 0)
@@ -632,9 +640,6 @@ def render() -> None:
         )
 
     with c3:
-        _render_top5_card(top5_card_df)
-
-    with c4:
         recon_total = int(reconciliation.get("total_records") or 0)
         recon_valid = int(reconciliation.get("within_tolerance") or 0)
         recon_share = (recon_valid / recon_total * 100) if recon_total else None
@@ -650,7 +655,7 @@ def render() -> None:
     ch1, ch2, ch3 = st.columns([1.05, 1.05, 1.05])
 
     with ch1:
-        st.markdown("**PDRB Rata-rata per Kab/Kota–Triwulan (Mi Rp)**")
+        st.markdown("**PDRB Rata-rata per Kab/Kota · 17 Kategori Lapangan Usaha (Miliar Rp)**")
         bps_params = {
             "year": selected_year if selected_year in bps_year_options else (max(bps_year_options) if bps_year_options else selected_year),
             "start_quarter": start_quarter,
@@ -660,110 +665,172 @@ def render() -> None:
         try:
             bps_chart_df = _query(BPS_SECTOR_AVERAGE_SQL, bps_params)
             if bps_chart_df.empty:
-                st.info("Data PDRB sektoral belum tersedia untuk periode/basis harga ini.")
+                st.info("Data PDRB kategori lapangan usaha belum tersedia untuk periode/basis harga ini.")
             else:
                 bps_chart_df["average_value"] = pd.to_numeric(bps_chart_df["average_value"], errors="coerce")
-                order = ["Primer", "Sekunder", "Tersier"]
-                bps_chart_df["sector_group_display"] = pd.Categorical(
-                    bps_chart_df["sector_group_display"], categories=order, ordered=True
+                bps_chart_df["turvar_id"] = pd.to_numeric(bps_chart_df["turvar_id"], errors="coerce")
+                bps_chart_df = bps_chart_df.dropna(subset=["average_value", "industry_category"])
+
+                # Default to five categories with the highest average ADHB value
+                # (or highest available average if ADHB is not selected).
+                ranking_basis = bps_chart_df
+                if (ranking_basis["price_basis"] == "ADHB").any():
+                    ranking_basis = ranking_basis[ranking_basis["price_basis"] == "ADHB"]
+                default_categories = (
+                    ranking_basis.groupby("industry_category")["average_value"]
+                    .mean().nlargest(5).index.astype(str).tolist()
                 )
-                fig_bps = px.bar(
-                    bps_chart_df.sort_values("sector_group_display"),
-                    x="sector_group_display",
-                    y="average_value",
-                    color="price_basis",
-                    barmode="group",
-                    text="average_value",
-                    color_discrete_map={"ADHB": COLORS["green"], "ADHK": COLORS["gold"]},
-                    labels={
-                        "sector_group_display": "Kelompok Sektor",
-                        "average_value": "Rata-rata PDRB (Mi Rp)",
-                        "price_basis": "Basis Harga",
-                    },
+                category_options = (
+                    bps_chart_df[["turvar_id", "industry_category"]]
+                    .drop_duplicates()
+                    .sort_values("turvar_id")["industry_category"]
+                    .astype(str).tolist()
                 )
-                fig_bps.update_traces(texttemplate="%{y:,.1f}", textposition="outside", cliponaxis=False)
-                _dark_chart(fig_bps, 285)
-                fig_bps.update_layout(legend_title_text="", bargap=0.22)
-                st.plotly_chart(fig_bps, use_container_width=True, key="atha_wire_bps_avg")
-                st.caption("Sumber: silver_bps_sector_timeseries · AVG(value) per sector_group dan price_basis.")
+                selected_categories = st.multiselect(
+                    "Pilih kategori lapangan usaha",
+                    options=category_options,
+                    default=default_categories,
+                    key="atha_bps_industry_categories",
+                    help="Pilih kategori lapangan usaha BPS yang ingin dibandingkan. Default menampilkan lima kategori dengan rata-rata PDRB ADHB tertinggi.",
+                )
+                selected_bps = bps_chart_df[
+                    bps_chart_df["industry_category"].astype(str).isin(selected_categories)
+                ].copy()
+
+                if selected_bps.empty:
+                    st.info("Pilih minimal satu kategori lapangan usaha untuk menampilkan PDRB.")
+                else:
+                    selected_bps["industry_category"] = pd.Categorical(
+                        selected_bps["industry_category"],
+                        categories=[c for c in category_options if c in selected_categories],
+                        ordered=True,
+                    )
+                    fig_bps = px.bar(
+                        selected_bps.sort_values(["turvar_id", "price_basis"]),
+                        x="average_value",
+                        y="industry_category",
+                        orientation="h",
+                        color="price_basis",
+                        barmode="group",
+                        text="average_value",
+                        color_discrete_map={"ADHB": COLORS["green"], "ADHK": COLORS["gold"]},
+                        labels={
+                            "industry_category": "Kategori Lapangan Usaha",
+                            "average_value": "Rata-rata PDRB (Miliar Rp)",
+                            "price_basis": "Basis Harga",
+                        },
+                    )
+                    fig_bps.update_traces(
+                        texttemplate="%{x:,.0f}",
+                        textposition="outside",
+                        cliponaxis=False,
+                    )
+                    chart_height = max(340, 58 * len(selected_categories) + 100)
+                    _dark_chart(fig_bps, chart_height)
+                    fig_bps.update_layout(
+                        legend_title_text="",
+                        bargap=0.24,
+                        margin=dict(l=12, r=48, t=42, b=32),
+                    )
+                    fig_bps.update_xaxes(title_text="Rata-rata PDRB (Miliar Rp)")
+                    fig_bps.update_yaxes(title_text="", autorange="reversed", automargin=True, tickfont=dict(size=9))
+                    st.plotly_chart(fig_bps, use_container_width=True, key="atha_wire_bps_avg_industry")
+                    region_count = int(selected_bps["total_regions"].max()) if "total_regions" in selected_bps else 0
+                    st.caption(
+                        "Sumber: silver_bps_observations · AVG(value) per kategori lapangan usaha dan basis harga. "
+                        f"Cakupan wilayah maksimum: {region_count:,} kabupaten/kota."
+                    )
         except Exception as exc:
             st.warning(f"Grafik PDRB tidak dapat dimuat: {exc}")
 
     with ch2:
-        st.markdown("**Investasi BKPM: PMA vs PMDN (Rp T)**")
+        st.markdown("**Tren Investasi BKPM: PMA, PMDN & Total (Rp T)**")
         try:
             trend_df = _query(BKPM_TREND_SQL, base_params)
             if trend_df.empty:
                 st.info("Data investasi tidak tersedia untuk filter ini.")
             else:
                 trend_df["investasi_triliun"] = pd.to_numeric(trend_df["investasi_triliun"], errors="coerce")
-                trend_df["period_label"] = trend_df.apply(
-                    lambda r: f"TW{int(r['quarter'])}", axis=1
-                )
-                fig_invest = px.bar(
+                trend_df["period_label"] = trend_df.apply(lambda r: f"TW{int(r['quarter'])}", axis=1)
+                fig_invest = px.line(
                     trend_df,
                     x="period_label",
                     y="investasi_triliun",
-                    color="status_penanaman_modal",
-                    barmode="group",
-                    text="investasi_triliun",
-                    color_discrete_map={"PMA": COLORS["cyan"], "PMDN": COLORS["purple"]},
+                    color="series",
+                    markers=True,
+                    color_discrete_map={
+                        "PMA": COLORS["cyan"],
+                        "PMDN": COLORS["purple"],
+                        "Total": COLORS["green"],
+                    },
                     labels={
                         "period_label": "Periode",
                         "investasi_triliun": "Investasi (Rp T)",
-                        "status_penanaman_modal": "Status",
+                        "series": "Status Investasi",
                     },
                 )
-                fig_invest.update_traces(texttemplate="%{y:,.1f}", textposition="outside", cliponaxis=False)
+                fig_invest.update_traces(line=dict(width=3), marker=dict(size=7))
                 _dark_chart(fig_invest, 285)
-                fig_invest.update_layout(legend_title_text="", bargap=0.22)
+                fig_invest.update_layout(legend_title_text="")
                 st.plotly_chart(fig_invest, use_container_width=True, key="atha_wire_bkpm_trend")
-                st.caption("Sumber: silver_bkpm_investments · SUM(investasi_rp_juta) / 1.000.000.")
+                st.caption("Sumber: silver_bkpm_investments. Total = PMA + PMDN.")
         except Exception as exc:
             st.warning(f"Grafik investasi tidak dapat dimuat: {exc}")
 
     with ch3:
-        st.markdown("**Distribusi Sektor Utama (% Investasi)**")
+        st.markdown("**Distribusi Subsektor (% Investasi)**")
         try:
             distribution_df = _query(BKPM_SECTOR_DISTRIBUTION_SQL, base_params)
             if distribution_df.empty:
                 st.info("Distribusi sektor tidak tersedia untuk filter ini.")
             else:
                 distribution_df["share_pct"] = pd.to_numeric(distribution_df["share_pct"], errors="coerce")
-                distribution_df["period_label"] = distribution_df.apply(
-                    lambda r: f"TW{int(r['quarter'])}", axis=1
+                distribution_df["investasi_triliun"] = pd.to_numeric(distribution_df["investasi_triliun"], errors="coerce")
+                distribution_df["period_label"] = distribution_df.apply(lambda r: f"TW{int(r['quarter'])}", axis=1)
+                subsector_options = sorted(distribution_df["subsektor"].dropna().astype(str).unique().tolist())
+                default_subsectors = (
+                    distribution_df.groupby("subsektor")["investasi_triliun"]
+                    .sum().nlargest(5).index.astype(str).tolist()
                 )
-                fig_sector = px.bar(
-                    distribution_df,
-                    x="period_label",
-                    y="share_pct",
-                    color="sektor_utama",
-                    barmode="stack",
-                    text="share_pct",
-                    color_discrete_map={
-                        "Primer": COLORS["cyan"],
-                        "Sekunder": COLORS["green"],
-                        "Tersier": COLORS["purple"],
-                    },
-                    labels={
-                        "period_label": "Periode",
-                        "share_pct": "Porsi Investasi (%)",
-                        "sektor_utama": "Sektor Utama",
-                    },
+                selected_subsectors = st.multiselect(
+                    "Pilih subsektor yang ditampilkan",
+                    options=subsector_options,
+                    default=default_subsectors,
+                    key="atha_bkpm_distribution_subsectors",
+                    help="Pilih satu atau beberapa subsektor agar grafik tetap mudah dibaca.",
                 )
-                fig_sector.update_traces(texttemplate="%{y:.1f}", textposition="inside")
-                _dark_chart(fig_sector, 285)
-                fig_sector.update_layout(
-                    barmode="stack",
-                    yaxis_range=[0, 100],
-                    yaxis_ticksuffix="%",
-                    legend_title_text="",
-                )
-                st.plotly_chart(fig_sector, use_container_width=True, key="atha_wire_sector_mix")
-                st.caption("Distribusi sektor per triwulan berdasarkan nilai investasi.")
+                selected_distribution = distribution_df[
+                    distribution_df["subsektor"].astype(str).isin(selected_subsectors)
+                ]
+                if selected_distribution.empty:
+                    st.info("Pilih minimal satu subsektor untuk menampilkan distribusi investasi.")
+                else:
+                    fig_sector = px.bar(
+                        selected_distribution,
+                        x="period_label",
+                        y="share_pct",
+                        color="subsektor",
+                        barmode="stack",
+                        color_discrete_sequence=[COLORS["cyan"], COLORS["green"], COLORS["purple"], COLORS["gold"], COLORS["indigo"], COLORS["sage"]],
+                        labels={
+                            "period_label": "Periode",
+                            "share_pct": "Porsi Investasi (%)",
+                            "subsektor": "Subsektor",
+                        },
+                    )
+                    _dark_chart(fig_sector, 285)
+                    fig_sector.update_layout(barmode="stack", yaxis_ticksuffix="%", legend_title_text="")
+                    st.plotly_chart(fig_sector, use_container_width=True, key="atha_wire_subsector_mix")
+                    st.caption(
+                        "Porsi dihitung terhadap seluruh investasi pada periode dan filter yang dipilih. "
+                        "Subsektor yang tidak dipilih tidak ditampilkan."
+                    )
         except Exception as exc:
             st.warning(f"Grafik distribusi sektor tidak dapat dimuat: {exc}")
 
+    # Top 5 subsektor ditampilkan sebagai chart, bukan KPI card.
+    st.divider()
+    _render_top5_chart(top5_card_df)
     # --------------------------------------------------------
     # SEARCH + STATUS PILLS + AI ACTION
     # --------------------------------------------------------
