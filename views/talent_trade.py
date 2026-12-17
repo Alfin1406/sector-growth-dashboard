@@ -943,7 +943,18 @@ def render():
                 "HS2": st.column_config.TextColumn(width=48),
                 "Komoditas": st.column_config.TextColumn(width=280),
                 nilai_col: st.column_config.Column(width=165),
-                "Pangsa (%)": st.column_config.Column(width=85),
+                "Pangsa (%)": st.column_config.Column(
+                    "Pangsa (%) ⓘ",
+                    width=95,
+                    help=(
+                        f"Pangsa = persentase sumbangan komoditas ini terhadap total "
+                        f"{kind.lower()} Indonesia pada periode yang dipilih (total semua komoditas = 100%). "
+                        f"Rumus: nilai {kind.lower()} komoditas ÷ total {kind.lower()} semua komoditas × 100. "
+                        f"Contoh: pangsa 16,50% berarti dari setiap US$ 100 {kind.lower()}, "
+                        f"US$ 16,50 berasal dari komoditas ini. "
+                        f"Jumlah pangsa Top {TOP_HS} tidak 100% karena masih ada komoditas lain."
+                    ),
+                ),
             },
         )
 
