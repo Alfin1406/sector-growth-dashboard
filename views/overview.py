@@ -1423,6 +1423,7 @@ def render() -> None:
     # ------------------------------------------------------------------------
     # 1. BARIS 1 — 5 KARTU KPI BERWARNA + PENJELASAN RAMAH NON-FINANSIAL
     # ------------------------------------------------------------------------
+    st.caption("💡 Arahkan kursor ke setiap kartu di bawah untuk melihat penjelasan istilah.")
     r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
 
     bkpm_period = bkpm_metrics["period_label"]
@@ -1567,7 +1568,7 @@ def render() -> None:
     with r2_c1:
         if idx_metrics["total"] > 0 and idx_metrics["sehat_pct"] is not None:
             subnote_idx = (
-                f"Modal bersih positif & utang ≤ 2x modal · {idx_metrics['profit_pos']:,} cetak laba"
+                f"Modal bersih positif & utang ≤ 2x modal · {idx_metrics['profit_pos']:,}/{idx_metrics['with_pl']:,} cetak laba"
                 if idx_metrics["with_pl"] > 0
                 else "Modal bersih positif (aset > utang) & utang ≤ 2x modal sendiri"
             )
