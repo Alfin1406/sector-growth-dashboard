@@ -535,6 +535,59 @@ def _render_note_box(lines: list[str]) -> None:
     )
 
 
+def _render_purple_kpi_card(title: str, value: str, badge: str, tooltip: str = "") -> None:
+    """Kartu KPI ungu (gaya sama dengan render_kpi_card vertikal di utils.ui).
+
+    Dipakai untuk Lowongan Kerja Aktif agar warnanya berbeda dari kartu biru/hijau
+    yang ikut tersaring Filter Sektor (BKPM, Kredit BI, Emiten IDX).
+    """
+    if is_light_mode():
+        border = "rgba(109, 40, 217, 0.45)"
+        bg = "linear-gradient(145deg, rgba(124,58,237,0.12) 0%, #efeae1 78%)"
+        val_color = "#6d28d9"
+        badge_bg = "rgba(109, 40, 217, 0.14)"
+        badge_txt = "#5b21b6"
+        title_color = "#595248"
+        shadow = "box-shadow:0 1px 4px rgba(52,47,42,0.08);"
+    else:
+        border = "rgba(164, 92, 236, 0.48)"
+        bg = "linear-gradient(145deg, rgba(164,92,236,0.14) 0%, rgba(16,25,52,0.88) 78%)"
+        val_color = "#c49bff"
+        badge_bg = "rgba(164, 92, 236, 0.18)"
+        badge_txt = "#dcc2ff"
+        title_color = "#a9bdd6"
+        shadow = ""
+    title_attr = f' title="{html.escape(tooltip)}"' if tooltip else ""
+    val_size = "1.46rem" if len(value) > 15 else "1.68rem"
+    st.markdown(
+        f'<div{title_attr} style="background:{bg};border:1px solid {border};'
+        f'border-radius:12px;padding:14px 16px;margin-bottom:0;height:118px;display:flex;'
+        f'flex-direction:column;justify-content:space-between;box-sizing:border-box;{shadow}">'
+        f'<div style="color:{title_color};font-size:0.74rem;font-weight:700;'
+        f'letter-spacing:0.04em;text-transform:uppercase;">{html.escape(title)}</div>'
+        f'<div style="color:{val_color};font-size:{val_size};font-weight:800;'
+        f'line-height:1.18;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+        f"{html.escape(value)}</div>"
+        f'<div><span style="display:inline-block;background:{badge_bg};'
+        f'color:{badge_txt};font-size:0.75rem;font-weight:700;'
+        f'padding:3px 9px;border-radius:999px;max-width:100%;white-space:nowrap;'
+        f'overflow:hidden;text-overflow:ellipsis;">{html.escape(badge)}</span></div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_card_note(text_val: str) -> None:
+    """Keterangan singkat di bawah kartu KPI (kartu vertikal tidak menampilkan subnote)."""
+    if not text_val:
+        return
+    st.markdown(
+        f'<div style="color:var(--sg-subtext);font-size:0.78rem;line-height:1.4;'
+        f'margin:6px 2px 0 2px;">{html.escape(text_val)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _format_risk_der(flag: str, der_val: Any) -> str:
     if pd.notna(der_val):
         return f"{float(der_val):.2f}x".replace(".", ",")
@@ -1440,7 +1493,9 @@ def render() -> None:
     # 1. BARIS 1 — 5 KARTU KPI BERWARNA + PENJELASAN RAMAH NON-FINANSIAL
     # ------------------------------------------------------------------------
     st.caption("💡 Arahkan kursor ke setiap kartu di bawah untuk melihat penjelasan istilah.")
-    r1_c1, r1_c2, r1_c3, r1_c4 = st.columns(4, gap="medium")
+    # Tata letak 3 + 3: baris 1 = BKPM, Kredit BI, Neraca Dagang;
+    # baris 2 = Emiten Sehat, Lowongan Kerja Aktif, Radar Risiko (paling kanan).
+    r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
 
     bkpm_period = bkpm_metrics["period_label"]
     inv_total = bkpm_metrics["total_t"]
@@ -1583,49 +1638,9 @@ def render() -> None:
                 "Data belum tersedia" if not errors["trade"] else "Gagal memuat Trade",
                 accent="slate",
             )
-    # Kartu ke-4: Lowongan Kerja Aktif (Talent & Trade — Job Portals + Career Pages)
-    talent_sum_df = snapshot["talent_sum"]
-    talent_top_df = snapshot["talent_top"]
-    with r1_c4:
-        if not talent_sum_df.empty:
-            kpi_jobs = int(talent_sum_df.iloc[0]["total_lowongan"] or 0)
-            kpi_comp = int(talent_sum_df.iloc[0]["total_perusahaan"] or 0)
-            kpi_career = int(talent_sum_df.iloc[0]["career_open_count"] or 0)
-            kpi_sector = (
-                f"Tersibuk: {_short_text(talent_top_df.iloc[0]['sector'], 26)} "
-                f"({int(talent_top_df.iloc[0]['total_lowongan']):,})"
-                if not talent_top_df.empty
-                else "Job Portals & Career Pages"
-            )
-            render_kpi_card(
-                "Lowongan Kerja Aktif",
-                f"{format_id_number(kpi_jobs, 0)} Lowongan",
-                f"{format_id_number(kpi_comp, 0)} Perusahaan",
-                accent="cyan",
-                subnote=kpi_sector + (" · Nasional" if is_sector_filtered else ""),
-                tooltip=(
-                    "Jumlah lowongan kerja dari Job Portals (Jobnesia & Magenta) dan Career Pages "
-                    f"resmi perusahaan yang masih OPEN ({kpi_career:,} dari Career Pages). "
-                    + (
-                        f"Sektor industri tersibuk: {talent_top_df.iloc[0]['sector']} "
-                        f"({int(talent_top_df.iloc[0]['total_lowongan']):,} lowongan). "
-                        if not talent_top_df.empty
-                        else ""
-                    )
-                    + "Banyaknya lowongan menandakan perusahaan sedang ekspansi dan menambah tenaga kerja."
-                ),
-            )
-        else:
-            render_kpi_card(
-                "Lowongan Kerja Aktif",
-                "—",
-                "Data belum tersedia" if not errors["talent"] else "Gagal memuat Talent",
-                accent="slate",
-            )
-
     st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
 
-    r2_c1, r2_c2 = st.columns(2, gap="medium")
+    r2_c1, r2_c2, r2_c3 = st.columns(3, gap="medium")
 
     with r2_c1:
         if idx_metrics["total"] > 0 and idx_metrics["sehat_pct"] is not None:
@@ -1640,23 +1655,61 @@ def render() -> None:
                 f"{idx_metrics['sehat']:,} / {idx_metrics['total']:,} Perusahaan",
                 accent="green",
                 subnote=subnote_idx,
-                horizontal=True,
                 tooltip=(
                     "Label 'Sehat' dihitung otomatis dari Laporan Keuangan (Neraca) IDX, bukan label bawaan bursa. "
                     "Kriteria: Ekuitas (modal bersih) > 0 dan Debt-to-Equity Ratio (DER = Total Liabilitas / Total Ekuitas) ≤ 2,0x. "
                     f"Sebanyak {idx_metrics['profit_pos']:,} dari {idx_metrics['with_pl']:,} emiten berlaba positif."
                 ),
             )
+            _render_card_note(subnote_idx)
         else:
             render_kpi_card(
                 "Emiten Sehat (IDX)",
                 "—",
                 "Tidak ada emiten pada sektor ini" if not errors["idx"] else "Gagal memuat IDX",
                 accent="slate",
-                horizontal=True,
             )
 
+    # Baris 2 tengah: Lowongan Kerja Aktif (Talent & Trade — Job Portals + Career Pages)
+    talent_sum_df = snapshot["talent_sum"]
+    talent_top_df = snapshot["talent_top"]
     with r2_c2:
+        if not talent_sum_df.empty:
+            kpi_jobs = int(talent_sum_df.iloc[0]["total_lowongan"] or 0)
+            kpi_comp = int(talent_sum_df.iloc[0]["total_perusahaan"] or 0)
+            kpi_career = int(talent_sum_df.iloc[0]["career_open_count"] or 0)
+            kpi_sector = (
+                f"Sektor tersibuk: {_short_text(talent_top_df.iloc[0]['sector'], 32)} "
+                f"({int(talent_top_df.iloc[0]['total_lowongan']):,} lowongan)"
+                if not talent_top_df.empty
+                else "Job Portals & Career Pages"
+            )
+            _render_purple_kpi_card(
+                "Lowongan Kerja Aktif",
+                f"{format_id_number(kpi_jobs, 0)} Lowongan",
+                f"{format_id_number(kpi_comp, 0)} Perusahaan",
+                tooltip=(
+                    "Jumlah lowongan kerja dari Job Portals (Jobnesia & Magenta) dan Career Pages "
+                    f"resmi perusahaan yang masih OPEN ({kpi_career:,} dari Career Pages). "
+                    + (
+                        f"Sektor industri tersibuk: {talent_top_df.iloc[0]['sector']} "
+                        f"({int(talent_top_df.iloc[0]['total_lowongan']):,} lowongan). "
+                        if not talent_top_df.empty
+                        else ""
+                    )
+                    + "Banyaknya lowongan menandakan perusahaan sedang ekspansi dan menambah tenaga kerja."
+                ),
+            )
+            _render_card_note(kpi_sector + (" · Nasional" if is_sector_filtered else ""))
+        else:
+            render_kpi_card(
+                "Lowongan Kerja Aktif",
+                "—",
+                "Data belum tersedia" if not errors["talent"] else "Gagal memuat Talent",
+                accent="slate",
+            )
+
+    with r2_c3:
         if not errors["ojk"] or not errors["ca"]:
             total_risk_signals = ojk_redflag_cnt + ca_delist_cnt
             subnote_risk = (
@@ -1669,7 +1722,6 @@ def render() -> None:
                 f"{ojk_redflag_cnt} Red Flag · {ca_delist_cnt} Delisting",
                 accent="red" if total_risk_signals > 0 else "green",
                 subnote=subnote_risk,
-                horizontal=True,
                 tooltip=(
                     f"Total {total_risk_signals:,} sinyal kewaspadaan gabungan dari 2 sumber resmi: "
                     f"(1) {ojk_redflag_cnt:,} Red Flag OJK = pengumuman sanksi administratif, perintah tindakan tertentu, pembubaran, atau pencabutan izin usaha; "
@@ -1677,13 +1729,13 @@ def render() -> None:
                     f"Di sisi peluang, tercatat {ojk_prospek_cnt:,} izin baru OJK dan {ca_ekspansi_cnt:,} aksi galang dana bursa."
                 ),
             )
+            _render_card_note(subnote_risk)
         else:
             render_kpi_card(
                 "Radar Risiko (OJK & IDX)",
                 "—",
                 "Gagal memuat OJK/Bursa",
                 accent="slate",
-                horizontal=True,
             )
 
     st.divider()
