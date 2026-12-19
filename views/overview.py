@@ -595,6 +595,7 @@ def _format_risk_der(flag: str, der_val: Any) -> str:
         return "Ekuitas ≤ 0 (N/A)"
     return "Belum Ada LK IDX"
 
+
 def _render_risk_grid_4col(cards: list[tuple[str, str, str, str]]) -> None:
     """Render 4 kartu risiko dalam 1 baris penuh (4 kolom sejajar full-width)."""
     light = is_light_mode()
@@ -1071,7 +1072,7 @@ def _build_deterministic_risk_rows(
     if high_lev_cnt > 0:
         rows.append(
             {
-                "Entitas / Sinyal": f"{high_lev_cnt:,} Emiten (DER > 2,0x)",
+                "Entitas / Sinyal": f"{high_lev_cnt:,} Emiten (DER > 2,0x ekuitas)",
                 "Status Risiko": "Utang Tinggi (High Leverage)",
                 "Tindakan Pengamanan": "Batasi nilai kredit dan terapkan termin pembayaran pendek",
             }
@@ -1490,7 +1491,7 @@ def render() -> None:
     ca_ekspansi_cnt = len(ca_ekspansi_df)
 
     # ------------------------------------------------------------------------
-    # 1. BARIS 1 — 5 KARTU KPI BERWARNA + PENJELASAN RAMAH NON-FINANSIAL
+    # 1. BARIS 1 — 6 KARTU KPI BERWARNA + PENJELASAN RAMAH NON-FINANSIAL
     # ------------------------------------------------------------------------
     st.caption("💡 Arahkan kursor ke setiap kartu di bawah untuk melihat penjelasan istilah.")
     # Tata letak 3 + 3: baris 1 = BKPM, Kredit BI, Neraca Dagang;
@@ -1644,11 +1645,7 @@ def render() -> None:
 
     with r2_c1:
         if idx_metrics["total"] > 0 and idx_metrics["sehat_pct"] is not None:
-            subnote_idx = (
-                f"Modal bersih positif & utang ≤ 2x modal · {idx_metrics['profit_pos']:,}/{idx_metrics['with_pl']:,} cetak laba"
-                if idx_metrics["with_pl"] > 0
-                else "Modal bersih positif (aset > utang) & utang ≤ 2x modal sendiri"
-            )
+            subnote_idx = "Modal bersih positif (Ekuitas > 0) & total utang ≤ 2x ekuitas"
             render_kpi_card(
                 "Emiten Sehat (IDX)",
                 f"{format_id_number(idx_metrics['sehat_pct'], 0)}% Sehat",
@@ -1657,8 +1654,9 @@ def render() -> None:
                 subnote=subnote_idx,
                 tooltip=(
                     "Label 'Sehat' dihitung otomatis dari Laporan Keuangan (Neraca) IDX, bukan label bawaan bursa. "
-                    "Kriteria: Ekuitas (modal bersih) > 0 dan Debt-to-Equity Ratio (DER = Total Liabilitas / Total Ekuitas) ≤ 2,0x. "
-                    f"Sebanyak {idx_metrics['profit_pos']:,} dari {idx_metrics['with_pl']:,} emiten berlaba positif."
+                    "Kriteria: Ekuitas (modal bersih) > 0 dan Debt-to-Equity Ratio "
+                    "(DER = Total Liabilitas / Total Ekuitas) ≤ 2,0x ekuitas "
+                    "(total utang tidak melebihi 2 kali modal bersih)."
                 ),
             )
             _render_card_note(subnote_idx)
@@ -1741,7 +1739,7 @@ def render() -> None:
     st.divider()
 
     # ------------------------------------------------------------------------
-    # 2. BAGIAN TENGAH ATAS — SINYAL PELUANG TERATAS (2 CHART TOP 5 + TABEL SEKTOR IDX)
+    # 2. BAGIAN TENGAH ATAS — SINYAL PELUANG TERATAS (2 CHART TOP 5 + AI SUMMARY + TABEL SEKTOR IDX)
     # ------------------------------------------------------------------------
     st.subheader("🟢 Sinyal Peluang Teratas")
 
@@ -1751,7 +1749,6 @@ def render() -> None:
     grid_col = "rgba(15, 23, 42, 0.10)" if light else "rgba(157,168,191,0.12)"
     title_col = "#342f2a" if light else "#ecf7ff"
 
-    # Kiri: Top 5 Sektor Kredit Usaha Tumbuh Tercepat (BI SEKI)
     # Kiri: Top 5 Sektor Kredit Usaha Tumbuh Tercepat (BI SEKI)
     with opp_left:
         with st.container(border=True, height=410):
@@ -1958,11 +1955,171 @@ def render() -> None:
                 )
                 st.plotly_chart(fig_bkpm, width="stretch", key="overview_top5_bkpm_chart")
 
-    # Di bawah 2 chart peluang: Ringkasan SEKTORAL Emiten IDX (Revenue, Profit & % Sehat)
+    # ------------------------------------------------------------------------
+    # SIAPKAN RINGKASAN TEMUAN TERBARU (UNTUK AI PANEL & GRID 2x2)
+    # ------------------------------------------------------------------------
+    bkpm_top_val = bkpm_metrics["top5_by_value"]
+    top_bkpm_txt = (
+        f"{_short_text(bkpm_top_val.iloc[0]['subsektor'], 34)} (Rp {float(bkpm_top_val.iloc[0]['cur_t']):,.1f} T)"
+        if not bkpm_top_val.empty
+        else "data investasi subsektor tersedia"
+    )
+    top_kbli_txt = (
+        f"{_short_text(top5_kbli.iloc[0]['sektor_kbli'], 30)} ({float(top5_kbli.iloc[0]['yoy_growth_pct']):+.1f}% YoY)"
+        if not top5_kbli.empty
+        else "data kredit perbankan tersedia"
+    )
+    macro_finding_html = (
+        f"Investasi terbesar: <strong style='color:var(--sg-text);'>{html.escape(top_bkpm_txt)}</strong> · "
+        f"Kredit B2B tercepat: <strong style='color:var(--sg-text);'>{html.escape(top_kbli_txt)}</strong>."
+    )
+
+    if not ojk_r_df.empty:
+        top_reg = ojk_r_df.iloc[0]
+        satker_name = SATKER_SHORT.get(str(top_reg["satker"]), str(top_reg["satker"]))
+        reg_cnt = int(top_reg["jumlah"])
+        reg_finding_html = (
+            f"Rancangan aturan terbanyak di <strong style='color:var(--sg-text);'>{html.escape(satker_name)}</strong> "
+            f"({reg_cnt:,} dokumen), disertai <strong style='color:var(--sg-text);'>{ca_ekspansi_cnt:,} aksi galang dana</strong> bursa."
+        )
+    else:
+        reg_finding_html = (
+            f"Tercatat <strong style='color:var(--sg-text);'>{ojk_prospek_cnt:,} izin baru OJK</strong> dan "
+            f"<strong style='color:var(--sg-text);'>{ojk_redflag_cnt:,} peringatan Red Flag</strong>."
+        )
+
+    # Sama dengan halaman Talent & Trade: Job Portals + Career Pages OPEN.
+    open_jobs = int(talent_sum.iloc[0]["total_lowongan"] or 0) if not talent_sum.empty else 0
+    open_comp = int(talent_sum.iloc[0]["total_perusahaan"] or 0) if not talent_sum.empty else 0
+    top_hire_sector = (
+        f"{talent_top.iloc[0]['sector']} ({int(talent_top.iloc[0]['total_lowongan']):,} lowongan)"
+        if not talent_top.empty
+        else "berbagai sektor"
+    )
+    top_hs2_txt = (
+        f"HS {trade_hs2.iloc[0]['kode_hs']} ({_short_text(trade_hs2.iloc[0]['deskripsi_hs'], 28)})"
+        if not trade_hs2.empty
+        else "data komoditas HS2 tersedia"
+    )
+    talent_finding_html = (
+        f"<strong style='color:var(--sg-text);'>{open_jobs:,} lowongan</strong> dari "
+        f"<strong style='color:var(--sg-text);'>{open_comp:,} perusahaan</strong> "
+        f"(sektor industri tersibuk: {html.escape(top_hire_sector)}) · "
+        f"Ekspor terbesar: {html.escape(top_hs2_txt)}."
+    )
+
+    if not news_sum.empty and pd.notna(news_sum.iloc[0]["total_articles"]):
+        total_news = int(news_sum.iloc[0]["total_articles"] or 0)
+        recent_news = int(news_sum.iloc[0]["recent_14d"] or 0)
+        latest_news_dt = _fmt_date_id(news_sum.iloc[0]["latest_pub"])
+        headline_full = str(news_latest.iloc[0]["judul"]).strip() if not news_latest.empty else ""
+        headline_raw = _short_text(headline_full, 48) if headline_full else ""
+        headline_html = (
+            f' — terbaru: <em>"{html.escape(headline_raw)}"</em>' if headline_raw else ""
+        )
+        news_finding_html = (
+            f"<strong style='color:var(--sg-text);'>{total_news:,} artikel</strong> "
+            f"(<strong style='color:var(--sg-text);'>{recent_news:,}</strong> dalam 14 hari terakhir, "
+            f"update {html.escape(latest_news_dt)}){headline_html}."
+        )
+        news_finding_plain = (
+            f"{total_news:,} artikel ({recent_news:,} dalam 14 hari terakhir, update {latest_news_dt})"
+            + (f' — judul berita terbaru: "{headline_full}"' if headline_full else "")
+        )
+    else:
+        news_finding_html = "Ringkasan berita AI, Data Center, dan IT Enterprise siap ditelusuri."
+        news_finding_plain = news_finding_html
+
+    # ------------------------------------------------------------------------
+    # 3. BARIS AI EXECUTIVE SUMMARY (TEPAT DI BAWAH CHART SINYAL PELUANG TERATAS)
+    # ------------------------------------------------------------------------
+    top_kbli_lines = (
+        "; ".join(
+            f"{r['sektor_kbli']} ({r['yoy_growth_pct']:+.1f}% YoY, Rp {r['kredit_triliun_rp']:,.1f} T)"
+            for _, r in top5_kbli.head(3).iterrows()
+        )
+        if not top5_kbli.empty
+        else "tidak tersedia"
+    )
+    top_bkpm_lines = (
+        "; ".join(
+            f"{r['subsektor']} (Rp {float(r['cur_t']):,.2f} T"
+            + (f", {float(r['growth_qoq_pct']):+.1f}% QoQ)" if pd.notna(r["growth_qoq_pct"]) else ")")
+            for _, r in bkpm_top_val.head(3).iterrows()
+        )
+        if not bkpm_top_val.empty
+        else "tidak tersedia"
+    )
+    sec_df_ai = idx_metrics["sector_summary"]
+    if not sec_df_ai.empty:
+        top_idx_sec_lines = "; ".join(
+            f"{r['sektor_nama']} ({int(r['jumlah_emiten'])} emiten, {r['pct_sehat']:.0f}% Sehat, "
+            f"Total Revenue Rp {r['total_revenue_t']:,.2f} T, Total Profit Rp {r['total_profit_t']:,.2f} T)"
+            for _, r in sec_df_ai.head(4).iterrows()
+            if pd.notna(r["total_revenue_t"]) and pd.notna(r["total_profit_t"])
+        )
+    else:
+        top_idx_sec_lines = "tidak tersedia"
+
+    risk_examples = (
+        "; ".join(
+            f"{r['kode_emiten']} ({r['financial_health_flag']})"
+            for _, r in idx_metrics["risk_rows"].head(3).iterrows()
+        )
+        if not idx_metrics["risk_rows"].empty
+        else "tidak ada"
+    )
+    delist_examples = (
+        ", ".join(ca_delist_df["kode_emiten"].dropna().astype(str).unique().tolist()[:5])
+        if not ca_delist_df.empty
+        else "tidak ada"
+    )
+    ojk_reg_lines = (
+        "; ".join(
+            f"{SATKER_SHORT.get(str(r['satker']), str(r['satker']))} ({int(r['jumlah'])} dokumen)"
+            for _, r in ojk_r_df.head(3).iterrows()
+        )
+        if not ojk_r_df.empty
+        else "tidak tersedia"
+    )
+
+    ai_context = f"""
+Filter Sektor Aktif: {selected_macro_sector}
+Investasi BKPM ({bkpm_period}): Total {format_rp_triliun(inv_total, 2) if inv_total is not None else 'N/A'} | Top subsektor investasi terbesar: {top_bkpm_lines}
+Kredit Usaha BI B2B ({bi_metrics['periode_label']}): Total {format_rp_triliun(bi_metrics['total_t'], 2) if bi_metrics['total_t'] is not None else 'N/A'} ({format_pct(bi_metrics['yoy_pct']) if bi_metrics['yoy_pct'] is not None else 'N/A'} YoY) | Top sektor KBLI: {top_kbli_lines}
+Kesehatan & Kinerja Sektor IDX: {idx_metrics['sehat']} dari {idx_metrics['total']} emiten Sehat ({format_id_number(idx_metrics['sehat_pct'], 0) if idx_metrics['sehat_pct'] is not None else 'N/A'}%), Modal Minus: {idx_metrics['defisiensi']}, Utang Tinggi: {idx_metrics['high_lev']} | Top sektor IDX (Revenue & Profit): {top_idx_sec_lines} | Contoh berisiko: {risk_examples}
+Regulasi OJK & Aksi Bursa (Nasional): Prospek Izin Baru OJK {ojk_prospek_cnt}, Red Flag OJK {ojk_redflag_cnt} dokumen (sanksi administratif/cabut izin), Rancangan Regulasi OJK terbanyak: {ojk_reg_lines}, Sinyal Ekspansi Bursa {ca_ekspansi_cnt}, Delisting {ca_delist_cnt} ({delist_examples})
+Perdagangan & Rekrutmen (Nasional): Neraca Dagang ({trade_period}): {tb_status} ({f'USD {format_id_number(abs(tb_bil), 2)} Miliar' if tb_bil is not None else 'N/A'}), Top HS2: {top_hs2_txt} | Rekrutmen (Job Portals + Career Pages): {open_jobs} lowongan di {open_comp} perusahaan, sektor industri tersibuk {top_hire_sector}
+Berita: {news_finding_plain}
+""".strip()
+
+    deterministic_risk_rows = _build_deterministic_risk_rows(
+        idx_metrics,
+        ca_delist_df,
+        ojk_redflag_cnt,
+    )
+    _render_ai_executive_panel(ai_context, deterministic_risk_rows)
+
+    # Di bawah AI Executive Summary: Ringkasan SEKTORAL Emiten IDX (Revenue, Profit & % Sehat)
     with st.container(border=True):
-        sec_hdr, sec_opt = st.columns([2.2, 1.0], vertical_alignment="center")
+        idx_sort_options = {
+            "Urut: Total Revenue": "total_revenue_t",
+            "Urut: Tumbuh Rev. (YoY)": "revenue_yoy_pct",
+            "Urut: Total Profit": "total_profit_t",
+            "Urut: Margin Laba (%)": "margin_laba_pct",
+            "Urut: Porsi Sehat (%)": "pct_sehat",
+        }
+        sec_hdr, sec_sort_col, sec_opt = st.columns([1.8, 1.1, 0.9], vertical_alignment="center")
         with sec_hdr:
             st.markdown("**💎 Kinerja & Kesehatan Emiten per Sektor (IDX — Total Revenue & Profit)**")
+        with sec_sort_col:
+            selected_idx_sort_label = st.selectbox(
+                "Urutkan Sektor IDX",
+                options=list(idx_sort_options.keys()),
+                index=0,
+                label_visibility="collapsed",
+                key="overview_idx_sector_sort",
+            )
         with sec_opt:
             show_all_idx_sectors = st.toggle(
                 "Tampilkan semua sektor",
@@ -1976,7 +2133,13 @@ def render() -> None:
         elif sec_df.empty:
             st.info("Belum ada data kinerja emiten IDX pada filter sektor ini.")
         else:
-            sec_view = sec_df if show_all_idx_sectors else sec_df.head(5)
+            sort_col = idx_sort_options[selected_idx_sort_label]
+            sec_sorted = sec_df.sort_values(
+                by=[sort_col, "total_revenue_t"],
+                ascending=[False, False],
+                na_position="last",
+            ).reset_index(drop=True)
+            sec_view = sec_sorted if show_all_idx_sectors else sec_sorted.head(5)
             disp_sec = pd.DataFrame(
                 {
                     "Sektor (IDX)": sec_view["sektor_nama"],
@@ -2002,7 +2165,7 @@ def render() -> None:
                     "Porsi Sehat": st.column_config.TextColumn(
                         "Porsi Sehat",
                         width="small",
-                        help="Persentase dan jumlah perusahaan yang kondisi keuangannya sehat di sektor tersebut (modal bersih positif & total utang maksimal 2x modal sendiri).",
+                        help="Persentase dan jumlah perusahaan yang kondisi keuangannya sehat di sektor tersebut (modal bersih positif & total utang maksimal 2x ekuitas / modal sendiri).",
                     ),
                     "Total Revenue (Rp T)": st.column_config.NumberColumn(
                         "Total Revenue (Rp T)",
@@ -2029,7 +2192,7 @@ def render() -> None:
             _render_note_box(
                 [
                     "<strong>Cara baca Porsi Sehat:</strong> Contoh <em>80% (93 sehat)</em> pada kolom <em>Total Emiten = 117</em> berarti 93 dari 117 perusahaan di sektor tersebut kondisi keuangannya sehat.",
-                    "<strong>Kriteria Perusahaan Sehat (dari Neraca IDX):</strong> Punya <strong>modal bersih positif</strong> (total aset lebih besar daripada total utang / Ekuitas &gt; 0) <strong>dan total utang maksimal 2x modal sendiri</strong> (DER ≤ 2,0x). Contoh: modal Rp 100 M &amp; utang Rp 150 M → DER 1,5x = <em>Sehat</em>; utang Rp 250 M → DER 2,5x = <em>Utang Tinggi</em>; utang melebihi aset → Ekuitas ≤ 0 = <em>Modal Minus</em>.",
+                    "<strong>Kriteria Perusahaan Sehat (dari Neraca IDX):</strong> Punya <strong>modal bersih positif</strong> (total aset lebih besar daripada total utang / Ekuitas &gt; 0) <strong>dan total utang maksimal 2x ekuitas / modal sendiri</strong> (DER ≤ 2,0x ekuitas). Contoh: modal Rp 100 M &amp; utang Rp 150 M → DER 1,5x = <em>Sehat</em>; utang Rp 250 M → DER 2,5x = <em>Utang Tinggi</em>; utang melebihi aset → Ekuitas ≤ 0 = <em>Modal Minus</em>.",
                     "<strong>Klasifikasi &amp; Kurs:</strong> Menggunakan 11 sektor resmi BEI (IDX-IC); seluruh nilai dalam Rupiah. Untuk emiten yang melaporkan dalam USD, dipakai 2 kurs acuan sesuai tanggal laporan keuangan masing-masing emiten (Mar 2026: Rp 16.993 | Jun 2026: Rp 17.708).",
                 ]
             )
@@ -2037,7 +2200,7 @@ def render() -> None:
     st.divider()
 
     # ------------------------------------------------------------------------
-    # 3. BAGIAN TENGAH BAWAH — RADAR RISIKO & KEWASPADAAN (FULL-WIDTH)
+    # 4. BAGIAN TENGAH BAWAH — RADAR RISIKO & KEWASPADAAN (FULL-WIDTH)
     # ------------------------------------------------------------------------
     st.subheader("🔴 Radar Risiko & Kewaspadaan")
 
@@ -2065,7 +2228,7 @@ def render() -> None:
             (
                 "Emiten Utang Tinggi",
                 f"{idx_metrics['high_lev']:,} Perusahaan",
-                "Rasio utang terhadap modal > 2,0x (DER > 2)"
+                "Rasio utang terhadap modal > 2,0x ekuitas (DER > 2,0x)"
                 + (f" — {selected_macro_sector}" if is_sector_filtered else ""),
                 "amber",
             ),
@@ -2199,7 +2362,7 @@ def render() -> None:
             risk_note_items = [
                 "<strong>Pratinjau Tabel:</strong> Tabel menampilkan pratinjau hingga 25 emiten per tab/kategori (jumlah total tertera di judul tab filter di atas).",
                 "<strong>Delisting vs Partial Delisting:</strong> <em>Delisting</em> berarti penghapusan pencatatan seluruh saham emiten dari bursa (keluar penuh dari BEI), sedangkan <em>Partial Delisting</em> berarti penghapusan hanya atas sebagian seri atau jumlah efek tertentu sementara emiten masih tercatat.",
-                "<strong>Modal Minus &amp; Utang Tinggi:</strong> <em>Modal Minus</em> (Ekuitas ≤ 0) terjadi ketika total utang melebihi seluruh aset sehingga rasio DER tidak relevan dihitung (<em>Ekuitas ≤ 0 (N/A)</em>). <em>Utang Tinggi</em> berarti rasio utang terhadap modal melebihi 2,0x (DER &gt; 2,0x).",
+                "<strong>Modal Minus &amp; Utang Tinggi:</strong> <em>Modal Minus</em> (Ekuitas ≤ 0) terjadi ketika total utang melebihi seluruh aset sehingga rasio DER tidak relevan dihitung (<em>Ekuitas ≤ 0 (N/A)</em>). <em>Utang Tinggi</em> berarti rasio utang terhadap modal melebihi 2,0x ekuitas (DER &gt; 2,0x).",
                 "<strong>&quot;Tidak tersedia&quot; / &quot;—&quot; (Belum Ada LK IDX):</strong> Menunjukkan emiten tersebut (umumnya berstatus Delisting atau efek tertentu) belum memiliki laporan keuangan di basis data IDX sehingga nama perusahaan, sektor, dan rasio DER tidak tersedia.",
             ]
             risk_note_li = "".join(
@@ -2214,153 +2377,6 @@ def render() -> None:
                 "</div>",
                 unsafe_allow_html=True,
             )
-
-    st.divider()
-
-    # ------------------------------------------------------------------------
-    # SIAPKAN RINGKASAN TEMUAN TERBARU (UNTUK AI PANEL & GRID 2x2)
-    # ------------------------------------------------------------------------
-    bkpm_top_val = bkpm_metrics["top5_by_value"]
-    top_bkpm_txt = (
-        f"{_short_text(bkpm_top_val.iloc[0]['subsektor'], 34)} (Rp {float(bkpm_top_val.iloc[0]['cur_t']):,.1f} T)"
-        if not bkpm_top_val.empty
-        else "data investasi subsektor tersedia"
-    )
-    top_kbli_txt = (
-        f"{_short_text(top5_kbli.iloc[0]['sektor_kbli'], 30)} ({float(top5_kbli.iloc[0]['yoy_growth_pct']):+.1f}% YoY)"
-        if not top5_kbli.empty
-        else "data kredit perbankan tersedia"
-    )
-    macro_finding_html = (
-        f"Investasi terbesar: <strong style='color:var(--sg-text);'>{html.escape(top_bkpm_txt)}</strong> · "
-        f"Kredit B2B tercepat: <strong style='color:var(--sg-text);'>{html.escape(top_kbli_txt)}</strong>."
-    )
-
-    if not ojk_r_df.empty:
-        top_reg = ojk_r_df.iloc[0]
-        satker_name = SATKER_SHORT.get(str(top_reg["satker"]), str(top_reg["satker"]))
-        reg_cnt = int(top_reg["jumlah"])
-        reg_finding_html = (
-            f"Rancangan aturan terbanyak di <strong style='color:var(--sg-text);'>{html.escape(satker_name)}</strong> "
-            f"({reg_cnt:,} dokumen), disertai <strong style='color:var(--sg-text);'>{ca_ekspansi_cnt:,} aksi galang dana</strong> bursa."
-        )
-    else:
-        reg_finding_html = (
-            f"Tercatat <strong style='color:var(--sg-text);'>{ojk_prospek_cnt:,} izin baru OJK</strong> dan "
-            f"<strong style='color:var(--sg-text);'>{ojk_redflag_cnt:,} peringatan Red Flag</strong>."
-        )
-
-    # Sama dengan halaman Talent & Trade: Job Portals + Career Pages OPEN.
-    open_jobs = int(talent_sum.iloc[0]["total_lowongan"] or 0) if not talent_sum.empty else 0
-    open_comp = int(talent_sum.iloc[0]["total_perusahaan"] or 0) if not talent_sum.empty else 0
-    top_hire_sector = (
-        f"{talent_top.iloc[0]['sector']} ({int(talent_top.iloc[0]['total_lowongan']):,} lowongan)"
-        if not talent_top.empty
-        else "berbagai sektor"
-    )
-    top_hs2_txt = (
-        f"HS {trade_hs2.iloc[0]['kode_hs']} ({_short_text(trade_hs2.iloc[0]['deskripsi_hs'], 28)})"
-        if not trade_hs2.empty
-        else "data komoditas HS2 tersedia"
-    )
-    talent_finding_html = (
-        f"<strong style='color:var(--sg-text);'>{open_jobs:,} lowongan</strong> dari "
-        f"<strong style='color:var(--sg-text);'>{open_comp:,} perusahaan</strong> "
-        f"(sektor industri tersibuk: {html.escape(top_hire_sector)}) · "
-        f"Ekspor terbesar: {html.escape(top_hs2_txt)}."
-    )
-
-    if not news_sum.empty and pd.notna(news_sum.iloc[0]["total_articles"]):
-        total_news = int(news_sum.iloc[0]["total_articles"] or 0)
-        recent_news = int(news_sum.iloc[0]["recent_14d"] or 0)
-        latest_news_dt = _fmt_date_id(news_sum.iloc[0]["latest_pub"])
-        headline_full = str(news_latest.iloc[0]["judul"]).strip() if not news_latest.empty else ""
-        headline_raw = _short_text(headline_full, 48) if headline_full else ""
-        headline_html = (
-            f' — terbaru: <em>"{html.escape(headline_raw)}"</em>' if headline_raw else ""
-        )
-        news_finding_html = (
-            f"<strong style='color:var(--sg-text);'>{total_news:,} artikel</strong> "
-            f"(<strong style='color:var(--sg-text);'>{recent_news:,}</strong> dalam 14 hari terakhir, "
-            f"update {html.escape(latest_news_dt)}){headline_html}."
-        )
-        news_finding_plain = (
-            f"{total_news:,} artikel ({recent_news:,} dalam 14 hari terakhir, update {latest_news_dt})"
-            + (f' — judul berita terbaru: "{headline_full}"' if headline_full else "")
-        )
-    else:
-        news_finding_html = "Ringkasan berita AI, Data Center, dan IT Enterprise siap ditelusuri."
-        news_finding_plain = news_finding_html
-
-    # ------------------------------------------------------------------------
-    # 4. BARIS AI EXECUTIVE SUMMARY (LEGA & ANTI-GHOSTING)
-    # ------------------------------------------------------------------------
-    top_kbli_lines = (
-        "; ".join(
-            f"{r['sektor_kbli']} ({r['yoy_growth_pct']:+.1f}% YoY, Rp {r['kredit_triliun_rp']:,.1f} T)"
-            for _, r in top5_kbli.head(3).iterrows()
-        )
-        if not top5_kbli.empty
-        else "tidak tersedia"
-    )
-    top_bkpm_lines = (
-        "; ".join(
-            f"{r['subsektor']} (Rp {float(r['cur_t']):,.2f} T"
-            + (f", {float(r['growth_qoq_pct']):+.1f}% QoQ)" if pd.notna(r["growth_qoq_pct"]) else ")")
-            for _, r in bkpm_top_val.head(3).iterrows()
-        )
-        if not bkpm_top_val.empty
-        else "tidak tersedia"
-    )
-    sec_df_ai = idx_metrics["sector_summary"]
-    if not sec_df_ai.empty:
-        top_idx_sec_lines = "; ".join(
-            f"{r['sektor_nama']} ({int(r['jumlah_emiten'])} emiten, {r['pct_sehat']:.0f}% Sehat, "
-            f"Total Revenue Rp {r['total_revenue_t']:,.2f} T, Total Profit Rp {r['total_profit_t']:,.2f} T)"
-            for _, r in sec_df_ai.head(4).iterrows()
-            if pd.notna(r["total_revenue_t"]) and pd.notna(r["total_profit_t"])
-        )
-    else:
-        top_idx_sec_lines = "tidak tersedia"
-
-    risk_examples = (
-        "; ".join(
-            f"{r['kode_emiten']} ({r['financial_health_flag']})"
-            for _, r in idx_metrics["risk_rows"].head(3).iterrows()
-        )
-        if not idx_metrics["risk_rows"].empty
-        else "tidak ada"
-    )
-    delist_examples = (
-        ", ".join(ca_delist_df["kode_emiten"].dropna().astype(str).unique().tolist()[:5])
-        if not ca_delist_df.empty
-        else "tidak ada"
-    )
-    ojk_reg_lines = (
-        "; ".join(
-            f"{SATKER_SHORT.get(str(r['satker']), str(r['satker']))} ({int(r['jumlah'])} dokumen)"
-            for _, r in ojk_r_df.head(3).iterrows()
-        )
-        if not ojk_r_df.empty
-        else "tidak tersedia"
-    )
-
-    ai_context = f"""
-Filter Sektor Aktif: {selected_macro_sector}
-Investasi BKPM ({bkpm_period}): Total {format_rp_triliun(inv_total, 2) if inv_total is not None else 'N/A'} | Top subsektor investasi terbesar: {top_bkpm_lines}
-Kredit Usaha BI B2B ({bi_metrics['periode_label']}): Total {format_rp_triliun(bi_metrics['total_t'], 2) if bi_metrics['total_t'] is not None else 'N/A'} ({format_pct(bi_metrics['yoy_pct']) if bi_metrics['yoy_pct'] is not None else 'N/A'} YoY) | Top sektor KBLI: {top_kbli_lines}
-Kesehatan & Kinerja Sektor IDX: {idx_metrics['sehat']} dari {idx_metrics['total']} emiten Sehat ({format_id_number(idx_metrics['sehat_pct'], 0) if idx_metrics['sehat_pct'] is not None else 'N/A'}%), {idx_metrics['profit_pos']} cetak laba, Modal Minus: {idx_metrics['defisiensi']}, Utang Tinggi: {idx_metrics['high_lev']} | Top sektor IDX (Revenue & Profit): {top_idx_sec_lines} | Contoh berisiko: {risk_examples}
-Regulasi OJK & Aksi Bursa (Nasional): Prospek Izin Baru OJK {ojk_prospek_cnt}, Red Flag OJK {ojk_redflag_cnt} dokumen (sanksi administratif/cabut izin), Rancangan Regulasi OJK terbanyak: {ojk_reg_lines}, Sinyal Ekspansi Bursa {ca_ekspansi_cnt}, Delisting {ca_delist_cnt} ({delist_examples})
-Perdagangan & Rekrutmen (Nasional): Neraca Dagang ({trade_period}): {tb_status} ({f'USD {format_id_number(abs(tb_bil), 2)} Miliar' if tb_bil is not None else 'N/A'}), Top HS2: {top_hs2_txt} | Rekrutmen (Job Portals + Career Pages): {open_jobs} lowongan di {open_comp} perusahaan, sektor industri tersibuk {top_hire_sector}
-Berita: {news_finding_plain}
-""".strip()
-
-    deterministic_risk_rows = _build_deterministic_risk_rows(
-        idx_metrics,
-        ca_delist_df,
-        ojk_redflag_cnt,
-    )
-    _render_ai_executive_panel(ai_context, deterministic_risk_rows)
 
     st.divider()
 
