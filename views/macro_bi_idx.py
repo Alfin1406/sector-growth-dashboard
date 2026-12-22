@@ -185,6 +185,15 @@ HEALTH_BADGE_MAP = {
     "Defisiensi Modal (High Risk)": "🔴 Modal Minus",
 }
 
+IDX_QUARTER_ORDER = {
+    "Q1": 1,
+    "Q2": 2,
+    "Q3": 3,
+    "Q4": 4,
+    "FY": 5,
+}
+MIN_COMPLETE_IDX_EMITEN = 100
+
 
 # ============================================================================
 # DATA LOADER & UI HELPERS
@@ -263,10 +272,22 @@ def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame]:
         ).fillna(0.0)
 
     if not df_idx.empty:
-        df_idx["tanggal_laporan"] = pd.to_datetime(df_idx["tanggal_laporan"])
+        df_idx["tanggal_laporan"] = pd.to_datetime(df_idx["tanggal_laporan"], errors="coerce")
+        df_idx["tahun"] = pd.to_numeric(df_idx["tahun"], errors="coerce").astype("Int64")
+        df_idx["kuartal"] = df_idx["kuartal"].fillna("").astype(str).str.strip().str.upper()
+        df_idx["q_rank"] = df_idx["kuartal"].map(IDX_QUARTER_ORDER).fillna(0).astype(int)
+        df_idx["periode_idx_label"] = df_idx.apply(
+            lambda r: f"{r['kuartal']} {int(r['tahun'])}"
+            if pd.notna(r["tahun"]) and r["kuartal"]
+            else "-",
+            axis=1,
+        )
         df_idx = (
-            df_idx.sort_values("tanggal_laporan", ascending=False)
-            .drop_duplicates(subset=["kode_emiten"], keep="first")
+            df_idx.sort_values(
+                ["tahun", "q_rank", "tanggal_laporan"],
+                ascending=[False, False, False],
+            )
+            .drop_duplicates(subset=["kode_emiten", "tahun", "kuartal"], keep="first")
             .reset_index(drop=True)
         )
         numeric_cols = [
@@ -296,6 +317,29 @@ def _load_bi_and_idx() -> tuple[pd.DataFrame, pd.DataFrame]:
         df_idx["asset_triliun_idr"] = df_idx["total_asset_current_idr"] / 1e12
 
     return df_bi, df_idx
+
+
+def _get_idx_period_options(df_idx: pd.DataFrame) -> tuple[list[str], int]:
+    """Kembalikan daftar periode IDX (terbaru dulu) dan indeks default yang datanya memadai."""
+    if df_idx.empty or "periode_idx_label" not in df_idx.columns:
+        return ["-"], 0
+
+    valid = df_idx[df_idx["periode_idx_label"] != "-"]
+    if valid.empty:
+        return ["-"], 0
+
+    period_stats = (
+        valid.groupby(["tahun", "q_rank", "periode_idx_label"], as_index=False)
+        .agg(emiten_cnt=("kode_emiten", "nunique"))
+        .sort_values(["tahun", "q_rank"], ascending=[False, False])
+        .reset_index(drop=True)
+    )
+    options = period_stats["periode_idx_label"].tolist()
+    complete_matches = period_stats.index[
+        period_stats["emiten_cnt"] >= MIN_COMPLETE_IDX_EMITEN
+    ].tolist()
+    default_idx = int(complete_matches[0]) if complete_matches else 0
+    return options, default_idx
 
 
 def _apply_chart_style(fig, title: str = "") -> None:
@@ -376,10 +420,14 @@ def render() -> None:
         return
 
     # ------------------------------------------------------------------------
-    # 1. BARIS 4 FILTER DROPDOWN DALAM FILTER BAR TERBINGKAI
+    # 1. BARIS FILTER DROPDOWN DALAM FILTER BAR TERBINGKAI
     # ------------------------------------------------------------------------
+    idx_period_options, default_idx_period = _get_idx_period_options(df_idx)
+
     with st.container(border=True):
-        f_col1, f_col2, f_col3, f_col4 = st.columns(4, gap="medium")
+        f_col1, f_col2, f_col3, f_col4, f_col5 = st.columns(
+            [1.15, 1.05, 0.9, 1.0, 0.95], gap="small"
+        )
 
         with f_col1:
             selected_segmen = st.selectbox(
@@ -400,8 +448,30 @@ def render() -> None:
                 key="bi_idx_bank",
             )
 
-        sektor_list = sorted(df_idx["sektor_nama"].dropna().unique().tolist()) if not df_idx.empty else []
         with f_col3:
+            selected_idx_periode = st.selectbox(
+                "Periode Laporan (IDX)",
+                idx_period_options,
+                index=default_idx_period,
+                help=(
+                    "Mengunci seluruh metrik keuangan IDX ke satu periode kuartal yang seragam "
+                    "agar perbandingan Revenue, Profit, dan kesehatan emiten tetap sebanding (apple-to-apple)."
+                ),
+                key="bi_idx_periode",
+            )
+
+        df_idx_period = (
+            df_idx[df_idx["periode_idx_label"] == selected_idx_periode].copy()
+            if not df_idx.empty and selected_idx_periode != "-"
+            else df_idx.copy()
+        )
+
+        sektor_list = (
+            sorted(df_idx_period["sektor_nama"].dropna().unique().tolist())
+            if not df_idx_period.empty
+            else []
+        )
+        with f_col4:
             selected_sektor = st.selectbox(
                 "Sektor Usaha (IDX)",
                 ["Semua"] + sektor_list,
@@ -410,7 +480,7 @@ def render() -> None:
                 key="bi_idx_sektor",
             )
 
-        with f_col4:
+        with f_col5:
             selected_min_label = st.selectbox(
                 "Min. Nilai Kredit Sektor",
                 list(MIN_KREDIT_OPTIONS.keys()),
@@ -426,7 +496,7 @@ def render() -> None:
     if selected_bank != "Semua Bank (1–5)":
         df_bi_filt = df_bi_filt[df_bi_filt["kelompok_bank_clean"] == selected_bank]
 
-    df_idx_filt = df_idx.copy()
+    df_idx_filt = df_idx_period.copy()
     if selected_sektor != "Semua":
         df_idx_filt = df_idx_filt[df_idx_filt["sektor_nama"] == selected_sektor]
 
@@ -521,28 +591,32 @@ def render() -> None:
             accent="green" if hot_sector_name != "-" else "slate",
             tooltip=f"Sektor usaha skala besar (KBLI Bank Indonesia) dengan lonjakan penyaluran kredit tahunan tertinggi: {hot_sector_full}.",
         )
+    idx_period_suffix = f" ({selected_idx_periode})" if selected_idx_periode != "-" else ""
     with k3:
-        if emiten_with_rev > 0:
-            kpi3_badge = f"{format_id_number(sehat_pct, 0)}% Sehat · {emiten_profit_pos:,} Cetak Laba"
-        else:
-            kpi3_badge = f"{format_id_number(sehat_pct, 0)}% dari {total_emiten:,} Emiten"
+        kpi3_badge = f"{format_id_number(sehat_pct, 0)}% Sehat (DER ≤ 2,0x)" if total_emiten > 0 else "Data belum tersedia"
         render_kpi_card(
-            "Perusahaan Kondisi Sehat",
+            f"Perusahaan Sehat{idx_period_suffix}",
             f"{emiten_sehat:,} / {total_emiten:,}",
             kpi3_badge,
             accent="green" if total_emiten > 0 else "slate",
             tooltip=(
-                "Kriteria Sehat (dihitung dari Neraca IDX): Ekuitas > 0 dan Rasio Utang terhadap Modal (DER = Total Liabilitas / Total Ekuitas) <= 2,0x. "
-                f"Dari {emiten_with_rev:,} emiten dengan data Laba Rugi, {emiten_rev_up:,} membukukan pertumbuhan Revenue dan {emiten_profit_pos:,} mencetak Laba positif."
+                f"Periode {selected_idx_periode} ({total_emiten:,} emiten korporasi IDX). "
+                "Label 'Sehat' dihitung otomatis dari Laporan Keuangan (Neraca) IDX, bukan label bawaan bursa. "
+                "Kriteria: Ekuitas (modal bersih) > 0 dan Debt-to-Equity Ratio "
+                "(DER = Total Liabilitas / Total Ekuitas) ≤ 2,0x ekuitas "
+                "(total utang tidak melebihi 2 kali modal bersih)."
             ),
         )
     with k4:
         render_kpi_card(
-            "Peringatan Modal Minus",
+            f"Modal Minus{idx_period_suffix}",
             f"{emiten_defisiensi:,} Perusahaan",
             "Utang > Aset (Risiko Tinggi)" if emiten_defisiensi > 0 else "Tidak Ada Modal Minus",
             accent="red" if emiten_defisiensi > 0 else "green",
-            tooltip="Perusahaan dengan total utang melebihi seluruh asetnya (Defisiensi Modal / Ekuitas <= 0). Perlu kehati-hatian tinggi saat menawarkan kontrak.",
+            tooltip=(
+                f"Periode {selected_idx_periode}: perusahaan dengan total utang melebihi seluruh asetnya "
+                "(Defisiensi Modal / Ekuitas ≤ 0). Perlu kehati-hatian tinggi saat menawarkan kontrak."
+            ),
         )
 
     st.divider()
@@ -811,7 +885,7 @@ def render() -> None:
             )
 
         ai_cache_key = (
-            f"bi_idx_ai_brief_v4|{selected_segmen}|{selected_bank}|{selected_sektor}|{selected_min_label}"
+            f"bi_idx_ai_brief_v5|{selected_segmen}|{selected_bank}|{selected_idx_periode}|{selected_sektor}|{selected_min_label}"
         )
         prompt = f"""Kamu adalah Senior Market Intelligence & B2B Sales Strategist di PLN Icon Plus.
 Susun ringkasan penjualan (AI Sales Brief) yang ringkas, padat, dan langsung dipahami tim Sales & manajemen non-finansial. Gunakan HANYA angka & nama perusahaan dari data di bawah.
@@ -824,7 +898,7 @@ ATURAN WAJIB:
 
 KONTEKS FILTER:
 - Segmen Kredit BI: {selected_segmen} | Kelompok Bank: {selected_bank} | Periode Terakhir: {periode_label}
-- Sektor Usaha IDX: {selected_sektor} | Filter Min. Kredit Sektor: {selected_min_label}
+- Periode Laporan IDX: {selected_idx_periode} | Sektor Usaha IDX: {selected_sektor} | Filter Min. Kredit Sektor: {selected_min_label}
 
 RINGKASAN KPI:
 - Total Kredit BI: {format_rp_triliun(cur_kredit_t)} (YoY: {format_pct(yoy_kredit_pct)})
@@ -936,13 +1010,14 @@ Susun output dalam PERSIS 3 bagian berikut:
         note_left, note_right = st.columns(2, gap="large")
         with note_left:
             st.markdown(
-                """
+                f"""
                 <div style="font-size: 0.85rem; line-height: 1.6; font-weight: 500; opacity: 1; margin-top: 6px;">
-                    <div style="font-weight: 700; margin-bottom: 4px;">Kriteria Status Keuangan (Neraca IDX):</div>
+                    <div style="font-weight: 700; margin-bottom: 4px;">Kriteria Status Keuangan (Neraca IDX — {html.escape(selected_idx_periode)}):</div>
                     <ul style="margin: 0; padding-left: 18px;">
                         <li style="margin-bottom: 2px;">🟢 <b>Sehat:</b> Modal positif (Ekuitas &gt; 0) &amp; Rasio Utang (DER) ≤ 2,0x</li>
                         <li style="margin-bottom: 2px;">🟡 <b>Utang Tinggi:</b> Total utang melebihi 2x modal (DER &gt; 2,0x)</li>
-                        <li>🔴 <b>Modal Minus:</b> Ekuitas ≤ 0 (total utang melebihi total aset)</li>
+                        <li style="margin-bottom: 2px;">🔴 <b>Modal Minus:</b> Ekuitas ≤ 0 (total utang melebihi total aset)</li>
+                        <li>📅 <b>Cakupan:</b> Seragam periode <b>{html.escape(selected_idx_periode)}</b> (emiten korporasi dengan format XBRL standar IDX)</li>
                     </ul>
                 </div>
                 """,

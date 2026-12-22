@@ -181,26 +181,57 @@ BI_B2B_SQL = """
 """
 
 IDX_LATEST_FINANCIALS_SQL = """
-    SELECT DISTINCT ON (kode_emiten)
-        kode_emiten,
-        nama_perusahaan,
-        sektor_nama,
-        subsektor_nama,
-        tanggal_laporan,
-        mata_uang,
-        kurs_konversi_idr,
-        revenue_current_idr,
-        revenue_prior_idr,
-        profit_current_idr,
-        profit_prior_idr,
-        revenue_growth_pct,
-        profit_growth_pct,
-        net_profit_margin_pct,
-        der_ratio,
-        financial_health_flag,
-        link_sumber
-    FROM public.silver_idx_financials_idr
-    ORDER BY kode_emiten, tanggal_laporan DESC NULLS LAST
+    WITH period_counts AS (
+        SELECT
+            tahun,
+            kuartal,
+            CASE UPPER(TRIM(COALESCE(kuartal, '')))
+                WHEN 'Q1' THEN 1
+                WHEN 'Q2' THEN 2
+                WHEN 'Q3' THEN 3
+                WHEN 'Q4' THEN 4
+                WHEN 'FY' THEN 5
+                ELSE 0
+            END AS q_rank,
+            COUNT(DISTINCT kode_emiten) AS emiten_cnt
+        FROM public.silver_idx_financials_idr
+        WHERE tahun IS NOT NULL AND kuartal IS NOT NULL
+        GROUP BY tahun, kuartal
+    ),
+    target_period AS (
+        SELECT tahun, kuartal
+        FROM period_counts
+        ORDER BY
+            (CASE WHEN emiten_cnt >= 100 THEN 1 ELSE 0 END) DESC,
+            tahun DESC,
+            q_rank DESC
+        LIMIT 1
+    )
+    SELECT DISTINCT ON (s.kode_emiten)
+        s.kode_emiten,
+        s.nama_perusahaan,
+        s.tahun,
+        s.kuartal,
+        s.sektor_nama,
+        s.subsektor_nama,
+        s.tanggal_laporan,
+        s.mata_uang,
+        s.kurs_konversi_idr,
+        s.revenue_current_idr,
+        s.revenue_prior_idr,
+        s.profit_current_idr,
+        s.profit_prior_idr,
+        s.revenue_growth_pct,
+        s.profit_growth_pct,
+        s.net_profit_margin_pct,
+        s.der_ratio,
+        s.financial_health_flag,
+        s.link_sumber
+    FROM public.silver_idx_financials_idr s
+    JOIN target_period tp
+      ON s.tahun = tp.tahun
+     AND s.kuartal = tp.kuartal
+    ORDER BY s.kode_emiten, s.tanggal_laporan DESC NULLS LAST
 """
 
 OJK_PENGUMUMAN_SQL = """
@@ -866,8 +897,51 @@ def _prepare_bi_metrics(df_bi: pd.DataFrame, selected_macro_sector: str) -> dict
     }
 
 
+def _build_idx_kurs_note(df: pd.DataFrame) -> str:
+    """Susun keterangan kurs USD -> IDR secara dinamis berdasarkan data IDX yang tampil."""
+    if df.empty or "mata_uang" not in df.columns or "kurs_konversi_idr" not in df.columns:
+        return "seluruh nilai dalam Rupiah (laporan USD dikonversi dengan kurs acuan periode laporan)"
+
+    usd_df = df[df["mata_uang"].fillna("").astype(str).str.upper().str.contains("USD")].copy()
+    if usd_df.empty:
+        return "seluruh emiten pada filter aktif melaporkan keuangan dalam Rupiah (IDR)"
+
+    usd_df["kurs_konversi_idr"] = pd.to_numeric(usd_df["kurs_konversi_idr"], errors="coerce")
+    usd_df["tanggal_laporan"] = pd.to_datetime(usd_df["tanggal_laporan"], errors="coerce")
+    summary = (
+        usd_df.dropna(subset=["kurs_konversi_idr"])
+        .groupby("kurs_konversi_idr", as_index=False)
+        .agg(
+            jumlah=("kode_emiten", "count"),
+            tgl_utama=(
+                "tanggal_laporan",
+                lambda s: s.mode().iloc[0] if not s.mode().empty else s.max(),
+            ),
+        )
+        .sort_values("jumlah", ascending=False)
+    )
+    if summary.empty:
+        return "seluruh nilai dalam Rupiah (laporan USD dikonversi dengan kurs acuan periode laporan)"
+    if len(summary) == 1:
+        rate_str = format_id_number(float(summary.iloc[0]["kurs_konversi_idr"]), 0)
+        return (
+            f"seluruh nilai dalam Rupiah; sebanyak {len(usd_df):,} emiten pelapor USD "
+            f"dikonversi dengan kurs acuan Rp {rate_str}"
+        )
+    parts = [
+        f"{_fmt_month_id(r['tgl_utama'])}: Rp {format_id_number(float(r['kurs_konversi_idr']), 0)}"
+        for _, r in summary.iterrows()
+    ]
+    return (
+        f"seluruh nilai dalam Rupiah; sebanyak {len(usd_df):,} emiten pelapor USD "
+        f"dikonversi sesuai tanggal laporan ({' | '.join(parts)})"
+    )
+
+
 def _prepare_idx_metrics(df_idx: pd.DataFrame, selected_macro_sector: str) -> dict[str, Any]:
     empty_res = {
+        "period_label": "-",
+        "kurs_note": "seluruh nilai dalam Rupiah (laporan USD dikonversi dengan kurs acuan periode laporan)",
         "total": 0,
         "sehat": 0,
         "sehat_pct": None,
@@ -883,7 +957,17 @@ def _prepare_idx_metrics(df_idx: pd.DataFrame, selected_macro_sector: str) -> di
         return empty_res
 
     df = df_idx.copy()
+    period_label = "-"
+    if "tahun" in df.columns and "kuartal" in df.columns:
+        valid_p = df.dropna(subset=["tahun", "kuartal"])
+        if not valid_p.empty:
+            t_num = pd.to_numeric(valid_p["tahun"].iloc[0], errors="coerce")
+            q_str = str(valid_p["kuartal"].iloc[0]).strip().upper()
+            if pd.notna(t_num) and q_str:
+                period_label = f"{q_str} {int(t_num)}"
+
     numeric_cols = [
+        "kurs_konversi_idr",
         "revenue_current_idr",
         "revenue_prior_idr",
         "profit_current_idr",
@@ -905,7 +989,9 @@ def _prepare_idx_metrics(df_idx: pd.DataFrame, selected_macro_sector: str) -> di
         df = df[df["macro_sector"] == selected_macro_sector].copy()
 
     if df.empty:
-        return empty_res
+        return {**empty_res, "period_label": period_label}
+
+    kurs_note = _build_idx_kurs_note(df)
 
     df["revenue_triliun_idr"] = df["revenue_current_idr"] / 1e12
     df["revenue_prior_triliun_idr"] = df["revenue_prior_idr"] / 1e12
@@ -985,6 +1071,8 @@ def _prepare_idx_metrics(df_idx: pd.DataFrame, selected_macro_sector: str) -> di
         ).reset_index(drop=True)
 
     return {
+        "period_label": period_label,
+        "kurs_note": kurs_note,
         "total": total,
         "sehat": sehat_cnt,
         "sehat_pct": sehat_pct,
@@ -1643,16 +1731,20 @@ def render() -> None:
 
     r2_c1, r2_c2, r2_c3 = st.columns(3, gap="medium")
 
+    idx_period = idx_metrics["period_label"]
+    idx_card_title = f"Emiten Sehat ({idx_period})" if idx_period != "-" else "Emiten Sehat (IDX)"
+
     with r2_c1:
         if idx_metrics["total"] > 0 and idx_metrics["sehat_pct"] is not None:
             subnote_idx = "Modal bersih positif (Ekuitas > 0) & total utang ≤ 2x ekuitas"
             render_kpi_card(
-                "Emiten Sehat (IDX)",
+                idx_card_title,
                 f"{format_id_number(idx_metrics['sehat_pct'], 0)}% Sehat",
                 f"{idx_metrics['sehat']:,} / {idx_metrics['total']:,} Perusahaan",
                 accent="green",
                 subnote=subnote_idx,
                 tooltip=(
+                    f"Periode {idx_period} ({idx_metrics['total']:,} emiten korporasi IDX). "
                     "Label 'Sehat' dihitung otomatis dari Laporan Keuangan (Neraca) IDX, bukan label bawaan bursa. "
                     "Kriteria: Ekuitas (modal bersih) > 0 dan Debt-to-Equity Ratio "
                     "(DER = Total Liabilitas / Total Ekuitas) ≤ 2,0x ekuitas "
@@ -1662,7 +1754,7 @@ def render() -> None:
             _render_card_note(subnote_idx)
         else:
             render_kpi_card(
-                "Emiten Sehat (IDX)",
+                idx_card_title,
                 "—",
                 "Tidak ada emiten pada sektor ini" if not errors["idx"] else "Gagal memuat IDX",
                 accent="slate",
@@ -2087,7 +2179,7 @@ def render() -> None:
 Filter Sektor Aktif: {selected_macro_sector}
 Investasi BKPM ({bkpm_period}): Total {format_rp_triliun(inv_total, 2) if inv_total is not None else 'N/A'} | Top subsektor investasi terbesar: {top_bkpm_lines}
 Kredit Usaha BI B2B ({bi_metrics['periode_label']}): Total {format_rp_triliun(bi_metrics['total_t'], 2) if bi_metrics['total_t'] is not None else 'N/A'} ({format_pct(bi_metrics['yoy_pct']) if bi_metrics['yoy_pct'] is not None else 'N/A'} YoY) | Top sektor KBLI: {top_kbli_lines}
-Kesehatan & Kinerja Sektor IDX: {idx_metrics['sehat']} dari {idx_metrics['total']} emiten Sehat ({format_id_number(idx_metrics['sehat_pct'], 0) if idx_metrics['sehat_pct'] is not None else 'N/A'}%), Modal Minus: {idx_metrics['defisiensi']}, Utang Tinggi: {idx_metrics['high_lev']} | Top sektor IDX (Revenue & Profit): {top_idx_sec_lines} | Contoh berisiko: {risk_examples}
+Kesehatan & Kinerja Sektor IDX ({idx_period}): {idx_metrics['sehat']} dari {idx_metrics['total']} emiten Sehat ({format_id_number(idx_metrics['sehat_pct'], 0) if idx_metrics['sehat_pct'] is not None else 'N/A'}%), Modal Minus: {idx_metrics['defisiensi']}, Utang Tinggi: {idx_metrics['high_lev']} | Top sektor IDX (Revenue & Profit): {top_idx_sec_lines} | Contoh berisiko: {risk_examples}
 Regulasi OJK & Aksi Bursa (Nasional): Prospek Izin Baru OJK {ojk_prospek_cnt}, Red Flag OJK {ojk_redflag_cnt} dokumen (sanksi administratif/cabut izin), Rancangan Regulasi OJK terbanyak: {ojk_reg_lines}, Sinyal Ekspansi Bursa {ca_ekspansi_cnt}, Delisting {ca_delist_cnt} ({delist_examples})
 Perdagangan & Rekrutmen (Nasional): Neraca Dagang ({trade_period}): {tb_status} ({f'USD {format_id_number(abs(tb_bil), 2)} Miliar' if tb_bil is not None else 'N/A'}), Top HS2: {top_hs2_txt} | Rekrutmen (Job Portals + Career Pages): {open_jobs} lowongan di {open_comp} perusahaan, sektor industri tersibuk {top_hire_sector}
 Berita: {news_finding_plain}
@@ -2111,7 +2203,8 @@ Berita: {news_finding_plain}
         }
         sec_hdr, sec_sort_col, sec_opt = st.columns([1.8, 1.1, 0.9], vertical_alignment="center")
         with sec_hdr:
-            st.markdown("**💎 Kinerja & Kesehatan Emiten per Sektor (IDX — Total Revenue & Profit)**")
+            sec_period_txt = f" {idx_period}" if idx_period != "-" else ""
+            st.markdown(f"**💎 Kinerja & Kesehatan Emiten per Sektor (IDX{sec_period_txt} — Total Revenue & Profit)**")
         with sec_sort_col:
             selected_idx_sort_label = st.selectbox(
                 "Urutkan Sektor IDX",
@@ -2193,7 +2286,7 @@ Berita: {news_finding_plain}
                 [
                     "<strong>Cara baca Porsi Sehat:</strong> Contoh <em>80% (93 sehat)</em> pada kolom <em>Total Emiten = 117</em> berarti 93 dari 117 perusahaan di sektor tersebut kondisi keuangannya sehat.",
                     "<strong>Kriteria Perusahaan Sehat (dari Neraca IDX):</strong> Punya <strong>modal bersih positif</strong> (total aset lebih besar daripada total utang / Ekuitas &gt; 0) <strong>dan total utang maksimal 2x ekuitas / modal sendiri</strong> (DER ≤ 2,0x ekuitas). Contoh: modal Rp 100 M &amp; utang Rp 150 M → DER 1,5x = <em>Sehat</em>; utang Rp 250 M → DER 2,5x = <em>Utang Tinggi</em>; utang melebihi aset → Ekuitas ≤ 0 = <em>Modal Minus</em>.",
-                    "<strong>Klasifikasi &amp; Kurs:</strong> Menggunakan 11 sektor resmi BEI (IDX-IC); seluruh nilai dalam Rupiah. Untuk emiten yang melaporkan dalam USD, dipakai 2 kurs acuan sesuai tanggal laporan keuangan masing-masing emiten (Mar 2026: Rp 16.993 | Jun 2026: Rp 17.708).",
+                    f"<strong>Periode, Klasifikasi &amp; Kurs:</strong> Seragam periode <strong>{html.escape(idx_period)}</strong> (fokus emiten korporasi dengan format XBRL standar IDX) menggunakan 11 sektor resmi BEI (IDX-IC); {html.escape(idx_metrics['kurs_note'])}.",
                 ]
             )
 
@@ -2222,6 +2315,7 @@ Berita: {news_finding_plain}
                 "Emiten Modal Minus",
                 f"{idx_metrics['defisiensi']:,} Perusahaan",
                 "Total utang melebihi seluruh aset (Ekuitas ≤ 0)"
+                + (f" · {idx_period}" if idx_period != "-" else "")
                 + (f" — {selected_macro_sector}" if is_sector_filtered else ""),
                 "red",
             ),
@@ -2229,6 +2323,7 @@ Berita: {news_finding_plain}
                 "Emiten Utang Tinggi",
                 f"{idx_metrics['high_lev']:,} Perusahaan",
                 "Rasio utang terhadap modal > 2,0x ekuitas (DER > 2,0x)"
+                + (f" · {idx_period}" if idx_period != "-" else "")
                 + (f" — {selected_macro_sector}" if is_sector_filtered else ""),
                 "amber",
             ),
