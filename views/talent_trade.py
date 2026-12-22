@@ -446,7 +446,9 @@ def show_talent_trade_ai(cache_key: str, prompt: str):
             from utils.ai import generate_ai_summary
 
             with st.spinner("✨ Menyusun AI Insight..."):
-                cached_text = generate_ai_summary(prompt)
+                # Batasi panjang jawaban (prompt meminta maks. 250 kata) agar Gemini
+                # selesai sebelum batas waktu 25 detik di utils/ai.py (default 1.200 token).
+                cached_text = generate_ai_summary(prompt, max_output_tokens=700)
 
             if not cached_text or not str(cached_text).strip():
                 st.error("AI tidak menghasilkan analisis. Silakan coba kembali.")
@@ -715,6 +717,54 @@ def build_vacancies(jobs, careers):
     return vacancies
 
 
+def sanitize_choice(key, options):
+    """Kembalikan pilihan filter di session_state; reset ke 'Semua' bila tidak valid lagi.
+
+    Dipakai agar AI Insight (yang tampil di atas bagian rekrutmen) bisa membaca
+    filter rekrutmen sebelum selectbox-nya digambar.
+    """
+    value = st.session_state.get(key, "Semua")
+    if value != "Semua" and value not in options:
+        st.session_state[key] = "Semua"
+        return "Semua"
+    return value
+
+
+def recruitment_stats(vacancies, industry, sector, source):
+    """Filter lowongan lalu hitung angka ringkasan untuk KPI, grafik, dan AI Insight."""
+    filtered = vacancies
+    if not filtered.empty:
+        if industry != "Semua":
+            filtered = filtered[filtered["industry_sector"] == industry]
+        if sector != "Semua":
+            filtered = filtered[filtered["sector_clean"] == sector]
+        if source != "Semua":
+            filtered = filtered[filtered["source"] == source]
+
+    industry_counts = (
+        filtered["industry_sector"].value_counts() if not filtered.empty else pd.Series(dtype=int)
+    )
+    sector_counts = (
+        filtered["sector_clean"].value_counts() if not filtered.empty else pd.Series(dtype=int)
+    )
+    populated_industry = industry_counts.drop(labels=[UNCLASSIFIED_INDUSTRY], errors="ignore")
+    populated_sector = sector_counts.drop(labels=[MISSING_SECTOR], errors="ignore")
+    return {
+        "filtered": filtered,
+        "total_jobs": len(filtered),
+        "total_companies": filtered["company"].nunique() if not filtered.empty else 0,
+        "career_open": int((filtered["channel"] == "Career Page").sum()) if not filtered.empty else 0,
+        "industry_counts": populated_industry,
+        "unclassified_industry": int(industry_counts.get(UNCLASSIFIED_INDUSTRY, 0)),
+        "top_industry": str(populated_industry.index[0]) if not populated_industry.empty else "-",
+        "top_industry_count": int(populated_industry.iloc[0]) if not populated_industry.empty else 0,
+        "sector_counts": populated_sector,
+        "missing_sector": int(sector_counts.get(MISSING_SECTOR, 0)),
+        "top_sector": str(populated_sector.index[0]) if not populated_sector.empty else "-",
+        "top_sector_count": int(populated_sector.iloc[0]) if not populated_sector.empty else 0,
+    }
+
+
 BULAN_ID = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
     "Agustus", "September", "Oktober", "November", "Desember",
@@ -776,28 +826,64 @@ def render():
         hs2["periode_date"] = pd.to_datetime(hs2["periode_date"], errors="coerce")
         hs2["kode_hs"] = hs2["kode_hs"].astype(str).str.strip()
 
+    # Fokus ke tahun data terbaru: selama data 2027 belum rilis tampil 2026,
+    # begitu Januari 2027 tersedia otomatis berpindah ke 2027.
+    selected_year = (
+        int(monthly["periode_date"].dropna().dt.year.max())
+        if not monthly.empty and "periode_date" in monthly.columns
+        and monthly["periode_date"].notna().any() else None
+    )
+
+    # Data rekrutmen disiapkan lebih awal karena AI Insight (di bawah grafik tren)
+    # ikut merangkum lowongan sesuai filter di bagian rekrutmen.
+    vacancies = build_vacancies(jobs, careers)
+    industry_options = sorted(
+        s for s in vacancies["industry_sector"].unique() if s != UNCLASSIFIED_INDUSTRY
+    ) if not vacancies.empty else []
+    sector_options = sorted(
+        s for s in vacancies["sector_clean"].unique() if s != MISSING_SECTOR
+    ) if not vacancies.empty else []
+    source_options = get_options(vacancies, "source")
+
     # =====================================================
     # BAGIAN 1 — AKTIVITAS PERDAGANGAN (BPS EKSPOR-IMPOR)
     # =====================================================
 
     subtab_header("Aktivitas Perdagangan — BPS Ekspor–Impor")
 
-    period_options = (
-        monthly["periode_date"].dropna().sort_values()
-        .dt.strftime("%Y-%m-%d").unique().tolist()
-        if not monthly.empty and "periode_date" in monthly.columns else []
+    # Dua filter dibagi rata selebar halaman. Semua angka dihitung dari Januari tahun terbaru.
+    f_trade_1, f_trade_2 = st.columns([1, 1], gap="small")
+    if selected_year is not None:
+        if not monthly.empty:
+            monthly = monthly[monthly["periode_date"].dt.year == selected_year]
+        if not hs2.empty and "periode_date" in hs2.columns:
+            hs2 = hs2[hs2["periode_date"].dt.year == selected_year]
+
+    year_periods = (
+        monthly["periode_date"].dropna().drop_duplicates().sort_values().tolist()
+        if not monthly.empty else []
     )
+    period_options = [p.strftime("%Y-%m-%d") for p in year_periods]
+    if year_periods:
+        last_month = BULAN_ID[year_periods[-1].month - 1]
+        all_period_label = (
+            f"Januari – {last_month} {selected_year}" if year_periods[-1].month > 1
+            else f"Januari {selected_year}"
+        )
+        if year_periods[-1].month < 12:
+            all_period_label += " (s.d. data terbaru)"
+    else:
+        all_period_label = "Semua periode"
     hs_labels = hs_label_map(hs2)
 
-    # Dua filter dibagi rata (setengah-setengah) selebar halaman.
-    f_trade_1, f_trade_2 = st.columns([1, 1], gap="small")
     with f_trade_1:
         selected_period = st.selectbox(
-            "Periode KPI & Komoditas",
+            "Bulan (KPI & Top Komoditas)",
             ["Semua"] + period_options,
             index=len(period_options) if period_options else 0,
-            format_func=lambda p: "Semua periode" if p == "Semua" else period_label(p),
-            key="talent_trade_period",
+            format_func=lambda p: all_period_label if p == "Semua" else period_label(p),
+            # Key per tahun agar pilihan bulan direset saat data pindah ke tahun baru.
+            key=f"talent_trade_period_{selected_year}",
         )
     with f_trade_2:
         selected_hs = st.selectbox(
@@ -865,6 +951,14 @@ def render():
         f'<div class="panel-title">{html.escape(trend_title)}</div>',
         unsafe_allow_html=True,
     )
+    st.caption(f"Periode grafik: {all_period_label}")
+    if selected_hs != "Semua" and not trend.empty:
+        hs_months = trend["periode_date"].dropna().nunique()
+        if year_periods and hs_months < len(year_periods):
+            st.caption(
+                f"Data komoditas ini baru tersedia {hs_months} dari {len(year_periods)} bulan; "
+                "bulan lainnya terisi otomatis setelah pipeline BPS berikutnya berjalan."
+            )
     if not trend.empty:
         trend = trend.dropna(subset=["periode_date"]).sort_values("periode_date")
         trend["Periode"] = trend["periode_date"].dt.strftime("%b %Y")
@@ -894,6 +988,90 @@ def render():
     else:
         st.info("Data tren perdagangan tidak tersedia untuk pilihan ini.")
 
+    # -----------------------------------------------------
+    # AI INSIGHT — PROMPT RINGKAS + CACHE BERDASARKAN DATA
+    # -----------------------------------------------------
+
+    st.markdown('<div style="height:12px;"></div>', unsafe_allow_html=True)
+    st.subheader("✨ AI Insight")
+    st.caption(
+        "Analisis singkat dari data perdagangan (filter di atas) dan rekrutmen "
+        "(filter di bagian Aktivitas Rekrutmen)."
+    )
+
+    ai_industry = sanitize_choice("talent_job_industry", industry_options)
+    ai_sector = sanitize_choice("talent_job_sector", sector_options)
+    ai_source = sanitize_choice("talent_job_source", source_options)
+    ai_stats = recruitment_stats(vacancies, ai_industry, ai_sector, ai_source)
+    ai_period_text = all_period_label if selected_period == "Semua" else period_label(selected_period)
+
+    top_industry_text = ", ".join(
+        f"{name} ({int(count)})" for name, count in ai_stats["industry_counts"].head(5).items()
+    ) or "-"
+    top_sector_text = ", ".join(
+        f"{name} ({int(count)})" for name, count in ai_stats["sector_counts"].head(5).items()
+    ) or "-"
+    trend_scope = "semua komoditas" if selected_hs == "Semua" else hs_labels.get(selected_hs, selected_hs)
+
+    # Kirim hanya angka ringkasan, bukan seluruh isi dataframe.
+    ai_prompt = f"""
+Bertindak sebagai analis bisnis. Buat AI Insight ringkas dalam bahasa Indonesia
+berdasarkan DATA AKTUAL berikut. Jangan menambah atau mengarang angka.
+
+PERDAGANGAN (periode: {ai_period_text}):
+Ekspor: USD {export_value:,.0f}
+Impor: USD {import_value:,.0f}
+Total perdagangan: USD {total_trade:,.0f}
+Neraca: USD {trade_balance:,.0f} ({balance_label})
+Komoditas pada grafik tren: {trend_scope}
+
+REKRUTMEN (Job Portals + Career Pages OPEN; filter sektor industri: {ai_industry}, kategori pekerjaan: {ai_sector}, sumber: {ai_source}):
+Total lowongan: {ai_stats['total_jobs']}
+Perusahaan perekrut: {ai_stats['total_companies']}
+Lowongan dari Career Pages: {ai_stats['career_open']}
+Top sektor industri perusahaan yang merekrut: {top_industry_text} ({ai_stats['unclassified_industry']} lowongan sektornya belum terklasifikasi)
+Top kategori pekerjaan: {top_sector_text}
+
+Susun maksimal 3 bagian:
+1. Kondisi ekspor-impor (2-3 poin).
+2. Sektor industri yang paling aktif merekrut dan kategori pekerjaan yang paling dicari (2-3 poin).
+3. Tiga peluang bisnis yang spesifik dan relevan.
+
+Maksimal 250 kata. Gunakan heading dan bullet singkat.
+Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
+"""
+
+    # Hash prompt cukup untuk membedakan hasil AI antar kombinasi data/filter.
+    current_ai_key = hashlib.sha256(ai_prompt.encode("utf-8")).hexdigest()
+    current_session_key = f"talent_trade_ai_{current_ai_key}"
+
+    if st.button(
+        "✨ Generate AI Insight",
+        type="primary",
+        width="stretch",
+        key="talent_trade_generate_ai",
+    ):
+        show_talent_trade_ai(current_ai_key, ai_prompt)
+
+    # Hasil dengan prompt yang sama bisa dibuka kembali tanpa memanggil Gemini.
+    if current_session_key in st.session_state:
+        st.success("AI Insight untuk data dan filter ini sudah tersedia.")
+        if st.button(
+            "Lihat AI Insight tersimpan",
+            width="stretch",
+            key="talent_trade_view_cached_ai",
+        ):
+            show_talent_trade_ai(current_ai_key, ai_prompt)
+
+    previous_key = st.session_state.get("talent_trade_ai_last_key")
+    if previous_key and previous_key != current_ai_key:
+        st.caption(
+            "Data atau filter berubah. Generate akan membuat analisis "
+            "baru untuk kombinasi tersebut."
+        )
+
+    st.session_state["talent_trade_ai_last_key"] = current_ai_key
+
     # --- Top 10 komoditas ekspor & impor (berdampingan)
     hs_period = hs2
     if not hs2.empty and selected_period != "Semua":
@@ -911,7 +1089,7 @@ def render():
             ].sum()
         )
 
-    period_text = "Semua Periode" if selected_period == "Semua" else period_label(selected_period)
+    period_text = all_period_label if selected_period == "Semua" else period_label(selected_period)
 
     def render_top_hs(value_col, kind):
         """Tabel Top N komoditas untuk ekspor atau impor, format seperti web BPS."""
@@ -972,15 +1150,6 @@ def render():
 
     subtab_header("Aktivitas Rekrutmen — Job Portals & Career Pages")
 
-    vacancies = build_vacancies(jobs, careers)
-
-    industry_options = sorted(
-        s for s in vacancies["industry_sector"].unique() if s != UNCLASSIFIED_INDUSTRY
-    ) if not vacancies.empty else []
-    sector_options = sorted(
-        s for s in vacancies["sector_clean"].unique() if s != MISSING_SECTOR
-    ) if not vacancies.empty else []
-
     f_job_1, f_job_2, f_job_3 = st.columns([1, 1, 1], gap="small")
     with f_job_1:
         selected_industry = st.selectbox(
@@ -992,44 +1161,17 @@ def render():
         )
     with f_job_3:
         selected_source = st.selectbox(
-            "Sumber Data", ["Semua"] + get_options(vacancies, "source"),
+            "Sumber Data", ["Semua"] + source_options,
             key="talent_job_source",
         )
 
-    filtered_vac = vacancies
-    if not filtered_vac.empty:
-        if selected_industry != "Semua":
-            filtered_vac = filtered_vac[filtered_vac["industry_sector"] == selected_industry]
-        if selected_sector != "Semua":
-            filtered_vac = filtered_vac[filtered_vac["sector_clean"] == selected_sector]
-        if selected_source != "Semua":
-            filtered_vac = filtered_vac[filtered_vac["source"] == selected_source]
-
-    total_jobs = len(filtered_vac)
-    total_companies = filtered_vac["company"].nunique() if not filtered_vac.empty else 0
-    career_open = (
-        int((filtered_vac["channel"] == "Career Page").sum()) if not filtered_vac.empty else 0
+    stats = recruitment_stats(vacancies, selected_industry, selected_sector, selected_source)
+    filtered_vac = stats["filtered"]
+    total_jobs, total_companies, career_open = (
+        stats["total_jobs"], stats["total_companies"], stats["career_open"]
     )
-
-    # Sektor industri perusahaan (fokus utama)
-    industry_counts = (
-        filtered_vac["industry_sector"].value_counts()
-        if not filtered_vac.empty else pd.Series(dtype=int)
-    )
-    unclassified_industry = int(industry_counts.get(UNCLASSIFIED_INDUSTRY, 0))
-    populated_industry_counts = industry_counts.drop(labels=[UNCLASSIFIED_INDUSTRY], errors="ignore")
-    top_industry = str(populated_industry_counts.index[0]) if not populated_industry_counts.empty else "-"
-    top_industry_count = int(populated_industry_counts.iloc[0]) if not populated_industry_counts.empty else 0
-
-    # Kategori pekerjaan / role (pelengkap)
-    sector_counts = (
-        filtered_vac["sector_clean"].value_counts()
-        if not filtered_vac.empty else pd.Series(dtype=int)
-    )
-    missing_count = int(sector_counts.get(MISSING_SECTOR, 0))
-    populated_sector_counts = sector_counts.drop(labels=[MISSING_SECTOR], errors="ignore")
-    top_sector = str(populated_sector_counts.index[0]) if not populated_sector_counts.empty else "-"
-    top_sector_count = int(populated_sector_counts.iloc[0]) if not populated_sector_counts.empty else 0
+    top_industry, top_industry_count = stats["top_industry"], stats["top_industry_count"]
+    top_sector, top_sector_count = stats["top_sector"], stats["top_sector_count"]
 
     def shorten(text, limit=26):
         return text if len(text) <= limit else text[: limit - 3] + "..."
@@ -1053,23 +1195,37 @@ def render():
             shorten(top_sector) if top_sector != "-" else "Belum tersedia",
         )
 
-    def bar_chart(counts, label, color, height):
+    def bar_chart(counts, label, color, height, highlight="Semua"):
+        """Bar chart Top N; jika ada pilihan filter, batang terpilih disorot
+        dan batang lain diredupkan (pilihan tetap tampil walau di luar Top N)."""
+        top = counts.head(TOP_SECTORS)
+        if highlight != "Semua" and highlight in counts.index and highlight not in top.index:
+            top = pd.concat([top, counts.loc[[highlight]]])
         data = (
-            counts.head(TOP_SECTORS)
-            .rename_axis(label).reset_index(name="Jumlah")
+            top.rename_axis(label).reset_index(name="Jumlah")
             .sort_values("Jumlah", ascending=True)
         )
-        fig = px.bar(
-            data, x="Jumlah", y=label, orientation="h",
-            text="Jumlah", color_discrete_sequence=[color],
-        )
+        if highlight != "Semua":
+            bar_colors = [color if v == highlight else COLORS["gray"] for v in data[label]]
+            opacity = [1.0 if v == highlight else 0.45 for v in data[label]]
+        else:
+            bar_colors, opacity = [color] * len(data), [1.0] * len(data)
+        fig = px.bar(data, x="Jumlah", y=label, orientation="h", text="Jumlah")
         # Tebal batang dijaga konstan walau jumlah kategori sedikit.
         fig.update_traces(
+            marker_color=bar_colors, marker_opacity=opacity,
             texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
             width=min(0.7, 0.6 * len(data) / TOP_SECTORS),
         )
         fig.update_layout(showlegend=False, xaxis_title="", yaxis_title="")
         st.plotly_chart(style_chart(fig, height), width="stretch")
+
+    # Tiap grafik TIDAK disaring oleh filternya sendiri (cross-filter), agar
+    # perbandingan antar batang tetap terlihat; pilihan filter cukup disorot.
+    #  - Grafik sektor   : ikut filter Kategori Pekerjaan & Sumber Data.
+    #  - Grafik kategori : ikut filter Sektor Industri & Sumber Data.
+    industry_view = recruitment_stats(vacancies, "Semua", selected_sector, selected_source)
+    sector_view = recruitment_stats(vacancies, selected_industry, "Semua", selected_source)
 
     chart_height = 390
     col_industry, col_sector = st.columns([1, 1], gap="large")
@@ -1080,13 +1236,18 @@ def render():
             f'<div class="panel-title">Lowongan per Sektor Industri Perusahaan (Top {TOP_SECTORS})</div>',
             unsafe_allow_html=True,
         )
-        if not populated_industry_counts.empty:
-            bar_chart(populated_industry_counts, "Sektor", COLORS["cyan"], chart_height)
+        if not industry_view["industry_counts"].empty:
+            bar_chart(
+                industry_view["industry_counts"], "Sektor", COLORS["cyan"], chart_height,
+                highlight=selected_industry,
+            )
         else:
             st.info("Belum ada lowongan dengan sektor industri terklasifikasi.")
-        if unclassified_industry:
+        if selected_industry != "Semua":
+            st.caption(f"Sektor terpilih ({selected_industry}) disorot; sektor lain tetap ditampilkan sebagai pembanding.")
+        if industry_view["unclassified_industry"]:
             st.caption(
-                f"{format_int(unclassified_industry)} lowongan dengan sektor industri "
+                f"{format_int(industry_view['unclassified_industry'])} lowongan dengan sektor industri "
                 "belum terklasifikasi tidak ditampilkan."
             )
 
@@ -1096,13 +1257,18 @@ def render():
             f'<div class="panel-title">Lowongan per Kategori Pekerjaan (Top {TOP_SECTORS})</div>',
             unsafe_allow_html=True,
         )
-        if not populated_sector_counts.empty:
-            bar_chart(populated_sector_counts, "Kategori", COLORS["blue"], chart_height)
+        if not sector_view["sector_counts"].empty:
+            bar_chart(
+                sector_view["sector_counts"], "Kategori", COLORS["blue"], chart_height,
+                highlight=selected_sector,
+            )
         else:
             st.info("Belum ada lowongan dengan kategori pekerjaan.")
-        if missing_count:
+        if selected_sector != "Semua":
+            st.caption(f"Kategori terpilih ({selected_sector}) disorot; kategori lain tetap ditampilkan sebagai pembanding.")
+        if sector_view["missing_sector"]:
             st.caption(
-                f"{format_int(missing_count)} lowongan dengan posisi yang belum "
+                f"{format_int(sector_view['missing_sector'])} lowongan dengan posisi yang belum "
                 "terklasifikasi tidak ditampilkan."
             )
 
@@ -1148,78 +1314,3 @@ def render():
         )
     else:
         st.info("Tidak ada data perusahaan untuk filter ini.")
-
-    # -----------------------------------------------------
-    # AI INSIGHT — PROMPT RINGKAS + CACHE BERDASARKAN DATA
-    # -----------------------------------------------------
-
-    st.markdown('<div style="height:28px;"></div>', unsafe_allow_html=True)
-    st.subheader("✨ AI Insight")
-    st.caption("Analisis singkat dari data yang sedang difilter.")
-
-    top_industry_text = ", ".join(
-        f"{name} ({int(count)})" for name, count in populated_industry_counts.head(5).items()
-    ) or "-"
-    top_sector_text = ", ".join(
-        f"{name} ({int(count)})" for name, count in populated_sector_counts.head(5).items()
-    ) or "-"
-    trend_scope = "semua komoditas" if selected_hs == "Semua" else hs_labels.get(selected_hs, selected_hs)
-
-    # Kirim hanya angka ringkasan, bukan seluruh isi dataframe.
-    ai_prompt = f"""
-Bertindak sebagai analis bisnis. Buat AI Insight ringkas dalam bahasa Indonesia
-berdasarkan DATA AKTUAL berikut. Jangan menambah atau mengarang angka.
-
-PERDAGANGAN (periode: {selected_period}):
-Ekspor: USD {export_value:,.0f}
-Impor: USD {import_value:,.0f}
-Total perdagangan: USD {total_trade:,.0f}
-Neraca: USD {trade_balance:,.0f} ({balance_label})
-Komoditas pada grafik tren: {trend_scope}
-
-REKRUTMEN (Job Portals + Career Pages OPEN; filter sektor industri: {selected_industry}, kategori pekerjaan: {selected_sector}, sumber: {selected_source}):
-Total lowongan: {total_jobs}
-Perusahaan perekrut: {total_companies}
-Lowongan dari Career Pages: {career_open}
-Top sektor industri perusahaan yang merekrut: {top_industry_text} ({unclassified_industry} lowongan sektornya belum terklasifikasi)
-Top kategori pekerjaan: {top_sector_text}
-
-Susun maksimal 3 bagian:
-1. Kondisi ekspor-impor (2-3 poin).
-2. Sektor industri yang paling aktif merekrut dan kategori pekerjaan yang paling dicari (2-3 poin).
-3. Tiga peluang bisnis yang spesifik dan relevan.
-
-Maksimal 250 kata. Gunakan heading dan bullet singkat.
-Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
-"""
-
-    # Hash prompt cukup untuk membedakan hasil AI antar kombinasi data/filter.
-    current_ai_key = hashlib.sha256(ai_prompt.encode("utf-8")).hexdigest()
-    current_session_key = f"talent_trade_ai_{current_ai_key}"
-
-    if st.button(
-        "✨ Generate AI Insight",
-        type="primary",
-        width="stretch",
-        key="talent_trade_generate_ai",
-    ):
-        show_talent_trade_ai(current_ai_key, ai_prompt)
-
-    # Hasil dengan prompt yang sama bisa dibuka kembali tanpa memanggil Gemini.
-    if current_session_key in st.session_state:
-        st.success("AI Insight untuk data dan filter ini sudah tersedia.")
-        if st.button(
-            "Lihat AI Insight tersimpan",
-            width="stretch",
-            key="talent_trade_view_cached_ai",
-        ):
-            show_talent_trade_ai(current_ai_key, ai_prompt)
-
-    previous_key = st.session_state.get("talent_trade_ai_last_key")
-    if previous_key and previous_key != current_ai_key:
-        st.caption(
-            "Data atau filter berubah. Generate akan membuat analisis "
-            "baru untuk kombinasi tersebut."
-        )
-
-    st.session_state["talent_trade_ai_last_key"] = current_ai_key

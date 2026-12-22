@@ -368,6 +368,25 @@ TALENT_TOP_SECTOR_SQL = """
     LIMIT 1
 """
 
+# Rincian lowongan per sumber (untuk keterangan sumber di kartu Lowongan Kerja Aktif).
+TALENT_SOURCES_SQL = """
+    WITH vacancies AS (
+        SELECT TRIM(source) AS source, 'Job Portal'::text AS channel
+        FROM public.silver_arza_job_portals
+        WHERE company IS NOT NULL AND TRIM(company) <> ''
+        UNION ALL
+        SELECT TRIM(source) AS source, 'Career Page'::text AS channel
+        FROM public.silver_arza_career_pages
+        WHERE UPPER(TRIM(COALESCE(status_clean, ''))) = 'OPEN'
+          AND company IS NOT NULL AND TRIM(company) <> ''
+    )
+    SELECT channel, source, COUNT(*)::int AS total_lowongan
+    FROM vacancies
+    WHERE source IS NOT NULL AND source <> ''
+    GROUP BY channel, source
+    ORDER BY channel DESC, total_lowongan DESC, source
+"""
+
 NEWS_SUMMARY_SQL = """
     SELECT
         SUM(total_articles)::bigint AS total_articles,
@@ -448,6 +467,7 @@ def _load_overview_snapshot() -> dict[str, Any]:
         "trade_hs2": TRADE_TOP_HS2_SQL,
         "talent_sum": TALENT_SUMMARY_SQL,
         "talent_top": TALENT_TOP_SECTOR_SQL,
+        "talent_src": TALENT_SOURCES_SQL,
         "news_sum": NEWS_SUMMARY_SQL,
         "news_latest": NEWS_LATEST_HEADLINE_SQL,
     }
@@ -617,6 +637,45 @@ def _render_card_note(text_val: str) -> None:
         f'margin:6px 2px 0 2px;">{html.escape(text_val)}</div>',
         unsafe_allow_html=True,
     )
+
+
+def _talent_source_texts(df_src: pd.DataFrame) -> tuple[str, str]:
+    """Susun teks sumber lowongan dari database.
+
+    Mengembalikan (catatan_singkat, rincian_tooltip), contoh:
+    ("Sumber: Jobnesia, BersamaBUMN, Magenta · Career Pages Alkindo, BCA",
+     "Job Portals: Jobnesia 339, BersamaBUMN 141, Magenta 25; Career Pages: Alkindo 10, BCA 9").
+    """
+    if df_src is None or df_src.empty:
+        return (
+            "Sumber: Job Portals & Career Pages resmi perusahaan",
+            "Job Portals & Career Pages resmi perusahaan",
+        )
+
+    def _label(source: Any, channel: str) -> str:
+        name = str(source or "").strip()
+        if channel == "Career Page":
+            name = re.sub(r"\s*career\s*(page)?s?$", "", name, flags=re.IGNORECASE).strip() or name
+        return name
+
+    names: dict[str, list[str]] = {"Job Portal": [], "Career Page": []}
+    details: dict[str, list[str]] = {"Job Portal": [], "Career Page": []}
+    for _, row in df_src.iterrows():
+        channel = str(row.get("channel") or "")
+        if channel not in names:
+            continue
+        label = _label(row.get("source"), channel)
+        names[channel].append(label)
+        details[channel].append(f"{label} {format_id_number(int(row['total_lowongan'] or 0), 0)}")
+
+    note_parts, tip_parts = [], []
+    if names["Job Portal"]:
+        note_parts.append(", ".join(names["Job Portal"]))
+        tip_parts.append("Job Portals: " + ", ".join(details["Job Portal"]))
+    if names["Career Page"]:
+        note_parts.append("Career Pages " + ", ".join(names["Career Page"]))
+        tip_parts.append("Career Pages resmi: " + ", ".join(details["Career Page"]))
+    return "Sumber: " + " · ".join(note_parts), "; ".join(tip_parts)
 
 
 def _format_risk_der(flag: str, der_val: Any) -> str:
@@ -1763,6 +1822,7 @@ def render() -> None:
     # Baris 2 tengah: Lowongan Kerja Aktif (Talent & Trade — Job Portals + Career Pages)
     talent_sum_df = snapshot["talent_sum"]
     talent_top_df = snapshot["talent_top"]
+    talent_src_note, talent_src_detail = _talent_source_texts(snapshot.get("talent_src", pd.DataFrame()))
     with r2_c2:
         if not talent_sum_df.empty:
             kpi_jobs = int(talent_sum_df.iloc[0]["total_lowongan"] or 0)
@@ -1779,8 +1839,9 @@ def render() -> None:
                 f"{format_id_number(kpi_jobs, 0)} Lowongan",
                 f"{format_id_number(kpi_comp, 0)} Perusahaan",
                 tooltip=(
-                    "Jumlah lowongan kerja dari Job Portals (Jobnesia & Magenta) dan Career Pages "
-                    f"resmi perusahaan yang masih OPEN ({kpi_career:,} dari Career Pages). "
+                    "Jumlah lowongan kerja yang masih OPEN dari Job Portals dan Career Pages "
+                    f"resmi perusahaan ({kpi_career:,} dari Career Pages). "
+                    f"Rincian per sumber — {talent_src_detail}. "
                     + (
                         f"Sektor industri tersibuk: {talent_top_df.iloc[0]['sector']} "
                         f"({int(talent_top_df.iloc[0]['total_lowongan']):,} lowongan). "
@@ -1791,6 +1852,7 @@ def render() -> None:
                 ),
             )
             _render_card_note(kpi_sector + (" · Nasional" if is_sector_filtered else ""))
+            _render_card_note(talent_src_note)
         else:
             render_kpi_card(
                 "Lowongan Kerja Aktif",
