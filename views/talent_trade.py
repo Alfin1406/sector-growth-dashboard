@@ -1220,12 +1220,10 @@ Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
         fig.update_layout(showlegend=False, xaxis_title="", yaxis_title="")
         st.plotly_chart(style_chart(fig, height), width="stretch")
 
-    # Tiap grafik TIDAK disaring oleh filternya sendiri (cross-filter), agar
-    # perbandingan antar batang tetap terlihat; pilihan filter cukup disorot.
-    #  - Grafik sektor   : ikut filter Kategori Pekerjaan & Sumber Data.
-    #  - Grafik kategori : ikut filter Sektor Industri & Sumber Data.
-    industry_view = recruitment_stats(vacancies, "Semua", selected_sector, selected_source)
-    sector_view = recruitment_stats(vacancies, selected_industry, "Semua", selected_source)
+    # Kedua grafik mengikuti SEMUA filter (Sektor Industri, Kategori Pekerjaan,
+    # Sumber Data): yang tampil hanya data sesuai pilihan filter.
+    industry_view = stats
+    sector_view = stats
 
     chart_height = 390
     col_industry, col_sector = st.columns([1, 1], gap="large")
@@ -1239,12 +1237,9 @@ Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
         if not industry_view["industry_counts"].empty:
             bar_chart(
                 industry_view["industry_counts"], "Sektor", COLORS["cyan"], chart_height,
-                highlight=selected_industry,
             )
         else:
             st.info("Belum ada lowongan dengan sektor industri terklasifikasi.")
-        if selected_industry != "Semua":
-            st.caption(f"Sektor terpilih ({selected_industry}) disorot; sektor lain tetap ditampilkan sebagai pembanding.")
         if industry_view["unclassified_industry"]:
             st.caption(
                 f"{format_int(industry_view['unclassified_industry'])} lowongan dengan sektor industri "
@@ -1260,12 +1255,9 @@ Jika data tidak cukup untuk kesimpulan tertentu, nyatakan keterbatasannya.
         if not sector_view["sector_counts"].empty:
             bar_chart(
                 sector_view["sector_counts"], "Kategori", COLORS["blue"], chart_height,
-                highlight=selected_sector,
             )
         else:
             st.info("Belum ada lowongan dengan kategori pekerjaan.")
-        if selected_sector != "Semua":
-            st.caption(f"Kategori terpilih ({selected_sector}) disorot; kategori lain tetap ditampilkan sebagai pembanding.")
         if sector_view["missing_sector"]:
             st.caption(
                 f"{format_int(sector_view['missing_sector'])} lowongan dengan posisi yang belum "
